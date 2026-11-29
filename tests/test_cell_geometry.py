@@ -34,7 +34,6 @@ def test_cells_open_outwards():
 
 
 def test_point_in_cell():
-    hp = load_physics_config().hive
     lo0 = min(cg.CELL_Y_BACK[0], cg.CELL_Y_MOUTH[0])
     hi0 = max(cg.CELL_Y_BACK[0], cg.CELL_Y_MOUTH[0])
     mid0 = 0.5 * (lo0 + hi0)

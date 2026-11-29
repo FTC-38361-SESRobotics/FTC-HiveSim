@@ -54,7 +54,6 @@ def cell_boxes(hp=None) -> List[Dict[str, List[float]]]:
     out: List[Dict[str, List[float]]] = []
     for idx in (0, 1):
         y_back = CELL_Y_BACK[idx]
-        y_mouth = CELL_Y_MOUTH[idx]
         sign = CELL_MOUTH_SIGN[idx]
         y_mid = cell_center_y(idx)
         y_half = cell_half_y(idx)

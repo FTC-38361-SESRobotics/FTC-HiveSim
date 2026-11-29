@@ -20,22 +20,30 @@ hive:
   cell_size_in: [20.9, 23.0, 19.9]  # 外壳包围盒（仅用于核对） # CELL 内腔 深(x)×宽(y)×高(z)
   pivot_height_in: 46.93      # CAD 实测枢轴高度 1.192 m      # STEP：两 CELL 中心 z 均值 ≈ 1.17 m = 46 in
   tip_threshold_pollen: 8    # 官方场务标定要求：第 8 个 POLLEN 才翻（用于断言/显示）
-  # ---- 真实物理翻转（质心在枢轴上方 + 两端硬限位，翻转由接触力驱动）----
+  # ---- 物理翻转（真正的刚体动力学：接触力矩 + 双稳质心 + 两端硬限位）----
+  # 判据不再是「载荷 >= 阈值」，而是球压在格底产生的力矩能不能把 HIVE 推过
+  # 死点（θ=0°）。`tip_threshold_pollen` 变成标定后的*结果*：实测 7 个花粉
+  # （174 g，力臂 0.34 m → 0.58 N·m）推不动、8 个（199 g → 0.65 N·m）能推翻。
   mass_kg: 4.0               # 两 CELL 总质量（含篮体/筋板）
-  overcenter_stiffness_n_m: 0.60  # 过中心回位弹簧刚度
-  hold_torque_n_m: 1.05
-  stiction_n_m: 9.0        # 稳定位保持力矩（挡块+阻尼器锁死）     # 阻尼器静摩擦（标定量：3 花蜜 + 8 花粉才推得动）
-  kinetic_torque_n_m: 0.15  # 动摩擦
-  mj_com_height_in: 0.9055   # 23 mm：按力臂反推（174 g 不翻 / 199 g 翻）
-  ballast_mass_kg: 1.00      # 配重垫片质量（官方用垫片把 HIVE 调平衡/调阈值）
-  ballast_height_in: 5.90    # 配重距枢轴高度 ≈0.15 m
+  com_offset_in: 0.787       # 质心在铰链轴*正上方*的高度（0.02 m，标定值）
+                             # → 空载时重力把 HIVE 压在 ±30° 限位上（双稳），
+                             #   越过死点后重力接管，自己冲到对侧限位。
+  joint_friction_n_m: 0.46   # 铰链库仑摩擦（挡块/阻尼器的等效保持力矩，标定值）
+  angular_damping: 0.30      # 粘性阻尼（3.0 会把翻转拖成慢动作）
+  joint_limit_solref: [0.006, 1.0]   # 限位约束刚度（越小越硬，撞挡块越干脆）
   stop_angle_deg: 30.0         # 静置角（CAD 实测）
-  joint_limit_force_n_m: 400 # 限位刚度
-  angular_damping: 3.0   # 拟合值：真机有阻尼器，空载也不会来回猛摆      # 小粘性阻尼
-  # ---- 阻尼器（直线 tendon，连框架与 HIVE；±30° 硬限位由框架挡块承担）----
-  damper_stiffness: 150.0   # N/m：端点缓冲弹簧，翻转中段基本不干预
-  damper_damping: 4.0       # N·s/m：端点轻微缓冲，不阻尼全程翻转
-  damper_springlength: 0.2055  # m：自由长度（≈静置角时的长度）
+  # ---- 以下为历史标定残留：翻转改成物理驱动后**不参与计算** ----
+  overcenter_stiffness_n_m: 0.60  # 旧「过中心回位弹簧」拟合值
+  hold_torque_n_m: 1.05           # 旧保持力矩（被 joint_friction_n_m 取代）
+  stiction_n_m: 9.0               # 旧阻尼器静摩擦
+  kinetic_torque_n_m: 0.15        # 旧动摩擦
+  mj_com_height_in: 0.9055        # 旧 com 高度（语义不同，勿用）
+  ballast_mass_kg: 1.00           # 配重垫片
+  ballast_height_in: 5.90
+  joint_limit_force_n_m: 400      # 旧限位刚度（改用 joint_limit_solref）
+  damper_stiffness: 150.0         # 直线 tendon 阻尼器（未接入）
+  damper_damping: 4.0
+  damper_springlength: 0.2055
   cell_voxel_z_shift_m: -0.036  # 实测碰撞底面比视觉底面高 29.7 mm，下移对齐
   cell_collision_inset_in: 0.0   # 先用 0；内腔真实轮廓见 cell_profile.json（半径 0.10-0.25，不是 0.282）
   cell_wall_thickness_in: 0.4

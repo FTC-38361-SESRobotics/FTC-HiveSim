@@ -1,16 +1,22 @@
 """HIVE 翻转沙盒（桌面应用，Tkinter + MuJoCo 实时物理）。
 
-双击运行：python tools/hive_sandbox.py
+运行：``python run.py``（源码直跑）或 ``python -m biobuzz_sim`` / ``biobuzz-sim``（装成包后）。
 
 功能：
-  · 快捷按钮：投 1/2/4/6/8/10 个花粉、3N+1P/3N+2P/3N+3P、7P
-  · 清空重来 / 暂停继续 / 速度 0.1× 1×
-  · 实时读数：HIVE 角度、格内球数、阻尼器长度、是否翻转
-  · 鼠标拖动旋转视角、滚轮缩放
+  · 目标 HIVE 切换：红色 / 蓝色，各自独立翻转
+  · 投放数量滑条 + 预设按钮（1 / 4 / 7 / 8 / 10）
+  · 投花粉 / 投花蜜、清空重来、暂停继续、速度 1× / 0.5× / 0.1×
+  · 实时读数：两侧角度、格内载荷、是否翻转、已投球数、fps
+  · 鼠标拖动旋转视角、滚轮缩放、窗口任意拉伸
 
-物理完全实时：每一帧都是 MuJoCo 刚算出来的。HIVE 的角度限位由
-框架侧挡块在 ±30° 做硬限位（已删掉 tendon 的 limited/range 挡墙）；
-阻尼器（直线 tendon）提供 ±30° 两个稳定位的回复力矩。
+物理：球与球、球与格壁、球与场地的接触全部由 MuJoCo 实时求解。
+**HIVE 的翻转是状态机动画**（`MjMatch._update_hive_tipping`：格内载荷达到
+阈值后按缓入曲线从 +30° 转到 −30°），不是刚体动力学算出来的——所以
+`physics_config.yaml` 里的阻尼器 / 静摩擦 / 配重那组参数目前不参与计算，
+改它们不会有任何效果。
+
+渲染需要 OpenGL 3.1+：虚拟机、远程桌面、老显卡驱动下会起不来，
+``run_gui`` 会弹窗提示原因而不是抛一堆 traceback。
 """
 from __future__ import annotations
 
@@ -27,9 +33,37 @@ try:
 except ImportError:                      # 直接跑脚本时把 src/ 加进 sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from biobuzz_sim.physics.mj_match import MjMatch
+from biobuzz_sim.match import TIP_POINTS, MatchClock  # noqa: E402
 from biobuzz_sim.physics import cell_geometry  # noqa: E402
 
 W, H = 960, 640
+
+
+def clamp_count(n, upper) -> int:
+    """投放数量夹到 [1, upper]（滑条上界可能小于预设值）。"""
+    return max(1, min(int(upper), int(n)))
+
+
+def advance_budget(accum: float, dt: float, timestep: float,
+                   max_steps: int = 40) -> tuple[int, float]:
+    """把墙钟时间换算成 MuJoCo 子步数，并把余数留到下一帧。
+
+    原实现是 ``n = int(dt / timestep)``：30 fps 下 dt=1/30、timestep=1/240，
+    商恰好是 7.9999…，``int()`` 截断成 7 —— 每帧少算 1 个子步，实测
+    14 s 墙钟只推进 12.3 s 仿真（慢 12%）。这里改成累计余数，长跑不漂移。
+
+    >>> total = 0.0
+    >>> acc, n_all = 0.0, 0
+    >>> for _ in range(100):
+    ...     n, acc = advance_budget(acc, 1 / 30, 1 / 240)
+    ...     n_all += n
+    >>> n_all
+    800
+    """
+    accum += float(dt)
+    n = int(accum / float(timestep) + 1e-6)     # 容差吸收 1/240 的浮点误差
+    n = max(0, min(n, max_steps))
+    return n, accum - n * float(timestep)
 
 
 class Sandbox:
@@ -44,7 +78,11 @@ class Sandbox:
         self.dropped = 0
         self.fire_queue: list = []
         self._next_fire = 0.0
+        self._step_accum = 0.0          # 子步余数（见 advance_budget）
         self.W, self.H = W, H
+        # 比赛时钟：AUTO 30 s → TRANSITION 8 s → TELEOP 120 s（手册 §10）
+        self.clock = MatchClock.from_config(self.m.cfg.match)
+        self._last_tips = {"red": 0, "blue": 0}
         # 把机器人停在场内角落（之前停在 2.6,2.6 是围墙外，会飘在场地外）
         # 站位间距 0.8 m：0.35 m 会让相邻车体互相插入（实测 wheel↔chassis −51 mm），
         # 开局就把整车顶歪。
@@ -145,18 +183,17 @@ class Sandbox:
         """
         cell = self._up_cell(alliance)
         stance = self.m._pick_stance(alliance, cell)
-        # 格口点：用 cell_geometry 的真实开口方向（cell0 开口 -y，cell1 开口 +y）
         up_idx = self.m.up_cell_index(alliance)
         rot = self.m.data.xmat[self.m.hive_body[alliance]].reshape(3, 3)
-        mouth = cell_geometry.mouth_dir(up_idx)
-        mouth_center_local = np.array(cell_geometry.mouth_point_local(up_idx))
-        mouth_axis = (rot @ np.array([0.0, float(mouth), 0.0]))
-        mouth_axis /= np.linalg.norm(mouth_axis)
-        mouth_center = self.m.data.xpos[self.m.hive_body[alliance]] + rot @ mouth_center_local
-        # 瞄点：格口中心往里一点、再压低 —— 球以**下降**姿态落进格子
-        mouth_point = (mouth_center - mouth_axis * 0.05
-                       - np.array([0.0, 0.0, 0.04]))
-        # 出手朝向：从站位指向格口点（水平面内）
+        # 瞄点：**内腔中心**（不是格口中心）。原来瞄"格口往里 5 cm、再压低 4 cm"，
+        # 这个偏移是沿格口法线算的，HIVE 翻到另一侧后法线方向变了，落点会偏到
+        # 格口外沿（球撞边缘、能量被吃掉、堆在靠近格口的一侧），导致「翻过去之后
+        # 再投球推不回来」。瞄内腔中心 → 两个方向的落点一致，球都滚到格底角落。
+        cavity_local = np.array([0.0, cell_geometry.cell_center_y(up_idx),
+                                 0.5 * (cell_geometry.FLOOR_Z + cell_geometry.TOP_Z)])
+        hive_pos = self.m.data.xpos[self.m.hive_body[alliance]]
+        mouth_point = hive_pos + rot @ cavity_local - np.array([0.0, 0.0, 0.03])
+        # 出手朝向：从站位指向瞄点（水平面内）
         aim = math.atan2(mouth_point[1] - stance[1], mouth_point[0] - stance[0])
         if kind == "nectar":
             src = [b for b in self.nectar
@@ -167,8 +204,6 @@ class Sandbox:
         if not free:
             free = [b for b in self.pollen + self.nectar if b not in self.used]
         for i, bid in enumerate(free[:n]):
-            qb = self.m._qpos_adr(bid)
-            vb = self.m._qvel_adr(bid)
             # 落点：2×2 网格（±4 cm，相邻球距 8 cm > 球直径 7.1 cm，互不重叠），
             # 每层 4 个、层间抬高 7.5 cm
             slot = i % 4
@@ -233,25 +268,35 @@ class Sandbox:
         self.used = set()
         self.dropped = 0
         self.fire_queue = []
-        # 重置翻转状态机（两个 HIVE 各自独立）
+        self.clock.reset()
+        self._last_tips = {"red": 0, "blue": 0}
+        # 重置翻转观测状态（物理翻转不用改 qpos，只要把「上次停在哪侧」对齐）
         for a in ("red", "blue"):
-            self.m.tipping[a] = {"state": "idle", "timer": 0.0,
-                                 "start": math.radians(30.0),
-                                 "end": math.radians(30.0),
-                                 "rest": math.radians(30.0),
-                                 "cooldown": 0.0}
-        for a in ("red", "blue"):
+            self.m.tipping[a] = {"state": "idle", "side": 1, "angle": 0.0,
+                                 "cooldown": 0.0, "boost": 0.0, "boost_dir": 1.0}
+            self.m.tipping[a]["angle"] = self.m.data.qpos[self.m.hive_joint_q[a]]
+            self.m.tipping[a]["side"] = 1 if self.m.tipping[a]["angle"] >= 0 else -1
             self.m.data.qpos[self.m.hive_joint_q[a]] = self.m.cfg.hive.stop_angle_rad
-            jid = mujoco.mj_name2id(self.m.model, mujoco.mjtObj.mjOBJ_JOINT,
-                                    f"hive_{a}_hinge")
-            self.m.data.qvel[self.m.model.jnt_dofadr[jid]] = 0.0
+            self.m.data.qvel[self.m.hive_joint_v[a]] = 0.0
         mujoco.mj_forward(self.m.model, self.m.data)
 
     # ------------------------------------------------ 推进 / 渲染
     def step(self, dt: float):
-        n = max(1, int(dt / self.m.model.opt.timestep))
+        n, self._step_accum = advance_budget(self._step_accum, dt,
+                                             self.m.model.opt.timestep)
+        if n <= 0:
+            return
         for _ in range(n):
             self.m.step(self.m.model.opt.timestep)
+        # 比赛时钟：只在「开始比赛」后推进，顺便把翻转记进事件日志
+        if self.clock.running:
+            self.clock.tick(dt)
+            for a in ("red", "blue"):
+                tips = int(self.m._tips.get(a, 0))
+                if tips > self._last_tips[a]:
+                    self.clock.log("tip", alliance=a, tips=tips,
+                                   score=tips * TIP_POINTS)
+                    self._last_tips[a] = tips
         # 停放的球钉在原地（否则 m.step 会把它们挪到机器人料仓并互相挤压）
         for b, pos in getattr(self, "parked", {}).items():
             qb = self.m._qpos_adr(b)
@@ -293,9 +338,19 @@ class Sandbox:
             st = m.tipping[a]["state"]
             out[a] = {"angle": ang, "in_cell": n_in,
                       "load_g": load * 1000.0,
+                      "tips": int(m._tips.get(a, 0)),
                       "state": "翻转中" if st == "tipping" else "待翻"}
         out["dropped"] = self.dropped
+        out["remaining"] = len(self.pollen) + len(self.nectar) - len(self.used)
         out["tip_mass_g"] = m.tip_mass_kg * 1000.0
+        # 比赛层
+        clk = self.clock
+        out["phase"] = clk.phase
+        out["phase_label"] = clk.label
+        out["phase_remaining"] = clk.phase_remaining
+        out["match_elapsed"] = clk.elapsed
+        out["match_running"] = clk.running
+        out["score"] = MatchClock.score({a: int(m._tips.get(a, 0)) for a in ("red", "blue")})
         return out
 
     def render(self):
@@ -319,11 +374,46 @@ BTN_BG = "#222a33"
 BTN_ON = "#2b9dff"
 
 
-def run_gui():
+def _startup_error_text(exc: BaseException) -> str:
+    return (
+        f"HIVE 沙盒无法启动：{type(exc).__name__}: {exc}\n\n"
+        "常见原因：\n"
+        "  1) 依赖没装 —— 在仓库目录执行\n"
+        "     pip install mujoco numpy pyyaml pillow\n"
+        "  2) 显卡/驱动不支持 OpenGL 3.1+（虚拟机、远程桌面、老驱动最常见）\n"
+        "     MuJoCo 的离屏渲染需要可用的 OpenGL，换本机跑或更新显卡驱动。"
+    )
+
+
+def report_startup_error(message: str) -> None:
+    """启动失败时给用户看得懂的提示：能弹窗就弹窗，弹不出来至少写 stderr。
+
+    双击 run.py 时控制台通常一闪而过，所以窗口优先；`messagebox` 也失败
+    （没有 Tk/没有桌面）就退回 stderr，绝不吞掉错误。
+    """
+    print(message, file=sys.stderr)
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+        r = tk.Tk()
+        r.withdraw()
+        messagebox.showerror("HIVE 沙盒启动失败", message)
+        r.destroy()
+    except Exception as exc:                     # 连 Tk 都没有就到此为止
+        print(f"[提示] 无法弹窗（{type(exc).__name__}），错误见上。", file=sys.stderr)
+
+
+def run_gui() -> int:
+    """启动沙盒窗口。返回进程退出码（0 正常，1 启动失败）。"""
     import tkinter as tk
+
     from PIL import Image, ImageTk
 
-    sb = Sandbox()
+    try:
+        sb = Sandbox()
+    except Exception as exc:                     # 依赖缺失 / 无 OpenGL
+        report_startup_error(_startup_error_text(exc))
+        return 1
 
     root = tk.Tk()
     root.title("HIVE 翻转沙盒 · 实时物理")
@@ -386,9 +476,27 @@ def run_gui():
     scale = tk.Scale(row1, from_=1, to=max(1, min(30, max_balls)),
                      orient="horizontal", showvalue=0, length=260,
                      bg=GUI_BG, fg="#9fe3b0", troughcolor="#2a333d",
-                     highlightthickness=0, sliderrelief="flat",
-                     command=lambda v: (count.update(n=int(float(v))),
-                                        count_lbl.config(text=str(int(float(v))))))
+                     highlightthickness=0, sliderrelief="flat")
+
+    def on_scale(v):
+        """滑条被拖动：同步状态与数字。"""
+        count["n"] = max(1, int(float(v)))
+        count_lbl.config(text=str(count["n"]))
+
+    def set_count(n: int):
+        """预设按钮用：**必须同时改状态和滑条位置**。
+
+        tkinter 的 ``Scale.set()`` 不会触发 ``command`` 回调（实测：设完
+        get() 变了，回调一次都没进），所以原来只调 ``scale.set(n)`` 的预设
+        按钮只会移动滑条，``count["n"]`` 还是旧值 —— 点 "1" 再投球，实际
+        投出去的是上一次的数量。
+        """
+        n = clamp_count(n, scale.cget("to"))
+        count["n"] = n
+        scale.set(n)
+        count_lbl.config(text=str(n))
+
+    scale.config(command=on_scale)
     scale.set(count["n"])
 
     tk.Label(row1, text="投放数量", bg=GUI_BG, fg="#9fe3b0",
@@ -411,7 +519,7 @@ def run_gui():
     row2.grid(row=2, column=0, columnspan=8, sticky="w", pady=(6, 0))
 
     for n in (1, 4, 7, 8, 10):
-        mk(row2, f"{n}", lambda n=n: (scale.set(n),), width=4).pack(side="left", padx=2)
+        mk(row2, f"{n}", lambda n=n: set_count(n), width=4).pack(side="left", padx=2)
     tk.Label(row2, text="   ", bg=GUI_BG).pack(side="left")
 
     def toggle():
@@ -434,6 +542,18 @@ def run_gui():
     btn_s01 = mk(row2, "0.1×", lambda: set_speed(0.1), width=5)
     btn_s01.s = 0.1
     btn_s01.pack(side="left", padx=2)
+
+    # ---- 比赛：开始 / 暂停（AUTO 30s → 换场 8s → TELEOP 120s）
+    def toggle_match():
+        if sb.clock.running:
+            sb.clock.pause()
+        else:
+            sb.clock.start()
+        btn_match.config(text="暂停比赛" if sb.clock.running else "开始比赛")
+
+    tk.Label(row2, text="  ", bg=GUI_BG).pack(side="left")
+    btn_match = mk(row2, "开始比赛", toggle_match, width=8)
+    btn_match.pack(side="left", padx=3)
 
     tk.Label(row2, text="   拖动画面旋转 · 滚轮缩放 · 窗口可自由拉伸",
              bg=GUI_BG, fg="#7d8894", font=("Microsoft YaHei UI", 9)).pack(side="left")
@@ -517,9 +637,14 @@ def run_gui():
             fps["n"] = 0
         r = sb.readout()
         rd, bl = r["red"], r["blue"]
-        info.set(f"红 {rd['angle']:+6.1f}° 载荷{rd['load_g']:5.0f}g {rd['state']}   "
-                 f"蓝 {bl['angle']:+6.1f}° 载荷{bl['load_g']:5.0f}g {bl['state']}   "
-                 f"阈值 {r['tip_mass_g']:.0f}g   已投 {r['dropped']}   "
+        sc = r["score"]
+        clock_txt = (f"{r['phase_label']} {int(r['phase_remaining'] // 60):d}:"
+                     f"{int(r['phase_remaining'] % 60):02d}"
+                     if r["match_running"] or r["match_elapsed"] > 0 else "待开始")
+        info.set(f"比分 红{sc['red']:3d} : 蓝{sc['blue']:3d}   {clock_txt}   "
+                 f"红 {rd['angle']:+6.1f}° 载荷{rd['load_g']:5.0f}g 翻{rd['tips']}次 {rd['state']}   "
+                 f"蓝 {bl['angle']:+6.1f}° 载荷{bl['load_g']:5.0f}g 翻{bl['tips']}次 {bl['state']}   "
+                 f"阈值 {r['tip_mass_g']:.0f}g   已投 {r['dropped']} / 余 {r['remaining']}   "
                  f"{sb.W}×{sb.H}   {fps['v']:.0f} fps"
                  + (f"   {fps['err']}" if fps["err"] else ""))
         elapsed = time.perf_counter() - now
@@ -527,7 +652,8 @@ def run_gui():
 
     root.after(60, loop)
     root.mainloop()
+    return 0
 
 
 if __name__ == "__main__":
-    run_gui()
+    raise SystemExit(run_gui())

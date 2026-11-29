@@ -4,20 +4,30 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "biobuzz-sim"
-version = "0.1.0"
+version = "0.1.2"
 description = "BIOBUZZ HIVE simulator (unofficial)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
+authors = [{ name = "FTC 38361 SES Robotics" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: Microsoft :: Windows",
+    "Topic :: Scientific/Engineering :: Physics",
+]
 dependencies = [
-    "mujoco>=3.0",
+    "mujoco>=3.0,<5",
     "numpy>=1.24",
     "PyYAML>=6.0",
     "Pillow>=10.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7.0"]
+dev = ["pytest>=7.0", "ruff>=0.6"]
+
+[project.urls]
+Homepage = "https://github.com/FTC-38361-SESRobotics/FTC-HiveSim"
+Issues = "https://github.com/FTC-38361-SESRobotics/FTC-HiveSim/issues"
 
 [project.scripts]
 biobuzz-sim = "biobuzz_sim.gui.sandbox:run_gui"
@@ -27,6 +37,11 @@ package-dir = { "" = "src" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.exclude-package-data]
+# CAD 导出的高精度 HIVE 网格：运行时只用 hive_lo/ 的版本，
+# step/ 里那套没人读（留着只是历史产物，别打进 wheel）
+biobuzz_sim = ["assets/field/step/*hive*.obj"]
 
 [tool.setuptools.package-data]
 biobuzz_sim = [
@@ -39,3 +54,19 @@ biobuzz_sim = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+filterwarnings = ["error::DeprecationWarning:biobuzz_sim.*"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+ignore = [
+    "E501",   # 允许长注释/长字符串
+    "B007",   # 存量代码里有几个不用的循环变量，不影响行为
+    "B905",   # zip(strict=) 需要 Python 3.10+，保持兼容写法
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["biobuzz_sim"]

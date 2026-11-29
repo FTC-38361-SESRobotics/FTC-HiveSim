@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Tuple
+
 import yaml
 
 from biobuzz_sim.config.units import inch
@@ -48,8 +49,12 @@ class HiveParams:
     frame_crossbar_z_m: float
     # 铰链销轴高度（对 HIVE 视觉网格 y-z 剖面实测：中心凸台在 world z=1.113）
     bearing_z_m: float
-    # ---- 真实物理翻转：质心在枢轴上方 + 两端硬限位 ----
+    # ---- 物理翻转：质心在铰链轴正上方 + 双端硬限位 + 铰链摩擦 ----
     mass_kg: float
+    com_offset_m: float            # 质心相对铰链轴的竖直偏移（双稳手感来源）
+    joint_friction_n_m: float      # 铰链库仑摩擦（等效挡块/阻尼器的保持力矩）
+    joint_limit_solref: Tuple[float, float]
+    # ---- 以下字段在翻转改为物理驱动后不再参与计算（保留以兼容旧配置）----
     overcenter_stiffness_n_m: float
     stiction_n_m: float
     mj_com_height_m: float
@@ -170,6 +175,9 @@ def load_physics_config(path: str | Path | None = None) -> PhysicsConfig:
             frame_crossbar_z_m=_in(h["frame_crossbar_z_in"]),
             bearing_z_m=_in(h["bearing_z_in"]),
             mass_kg=float(h["mass_kg"]),
+            com_offset_m=_in(h.get("com_offset_in", 0.787)),
+            joint_friction_n_m=float(h.get("joint_friction_n_m", 0.15)),
+            joint_limit_solref=tuple(float(v) for v in h.get("joint_limit_solref", (0.006, 1.0))),
             overcenter_stiffness_n_m=float(h["overcenter_stiffness_n_m"]),
             stiction_n_m=float(h["stiction_n_m"]),
             mj_com_height_m=_in(h["mj_com_height_in"]),

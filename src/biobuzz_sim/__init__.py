@@ -4,7 +4,7 @@
 专注 HIVE 的投球 / 翻转 / 计分行为。
 """
 
-__version__ = "0.1.0"
+__version__ = "0.1.2"
 
 from .paths import assets_dir  # noqa: F401
 

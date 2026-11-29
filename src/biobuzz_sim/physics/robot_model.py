@@ -245,7 +245,6 @@ def build_robot(key: str, name: str, x: float, y: float, yaw_deg: float = 0.0,
 
 def actuator_xml(key: str, fmt=lambda v: f"{v:.6g}", simple: bool = False) -> str:
     """执行器：4 驱动 + 1 进料 + 2 发射（共 7 个，≤8 上限）。"""
-    f = fmt
     drive_vel = MOTOR_DRIVE_RPM * 2 * math.pi / 60.0     # 45.6 rad/s
     launch_vel = MOTOR_LAUNCH_RPM * 2 * math.pi / 60.0   # 169.6 rad/s
     out = []

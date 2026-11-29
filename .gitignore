@@ -12,6 +12,8 @@ venv/
 .pytest_cache/
 .coverage
 htmlcov/
+.ruff_cache/
+.mypy_cache/
 
 # 编辑器 / 系统
 .vscode/
