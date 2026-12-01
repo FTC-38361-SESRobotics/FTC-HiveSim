@@ -18,7 +18,13 @@ python run_eval.py --n 32 --seed 0 --jobs 4 \
     --out docs/baselines/baseline_v020.json \
     --jsonl logs/baseline_v020.jsonl
 
-# 用一组候选参数做配对比较
+# 单边替换：候选只控红队，蓝队保持基线参数（真正的「候选 vs 基线」对战）
+python run_eval.py --n 32 --seed 0 --jobs 4 \
+    --params my_params.json --candidate-side red \
+    --compare docs/baselines/baseline_v020.json \
+    --out logs/candidate.json
+
+# 用一组候选参数做配对比较（两队同参数）
 python run_eval.py --n 32 --seed 0 --jobs 4 \
     --params my_params.json \
     --compare docs/baselines/baseline_v020.json \
@@ -84,6 +90,41 @@ mean(d) ± t(0.975, n-1) · sd(d)/√n
 判读规则：**CI 跨 0 就是没证据**，不要因为均值为正就宣布变强。
 策略搜索容易对 32 个种子过拟合，正式结论要用另一批留出种子（seed 32–63）。
 
+### 3.1 单边替换（head-to-head，推荐）
+
+`--candidate-side red|blue` 让**候选只控制一队**，另一队保持基线参数。
+这才是「我这套参数到底比现在强不强」的正确问法：
+
+```bash
+python run_eval.py --n 32 --seed 0 --jobs 4 \
+    --params cand.json --candidate-side red \
+    --compare docs/baselines/baseline_v020.json --out logs/h2h.json
+```
+
+输出里新增三段：
+
+- `cand_score` / `cand_score_diff` —— 候选方的分与分差；
+- `head_to_head` —— **候选自己在种子内**的「候选 − 对手」均值 + 95% CI；
+  这个量不需要跨配置比较，语义最干净；
+- `candidate_win_rate` —— 候选方在 n 场里赢了几场。
+
+`--candidate-side both`（默认）保留原来的「两边同参数」配对比较，
+用来回答「改参数会怎么改变整场动力学」，但**不能**用来宣称“更强”。
+
+### 3.2 8 场不够，真的不够
+
+用 `farm_timeout_s: 25`、单边红队、seed 0–7 实测：
+
+```
+候选胜率 62.5% (5/8)
+头对头分差 +8.25  95% CI [-16.59, +33.09]
+分差更好 / 更差 / 持平: 3 / 1 / 4
+```
+
+看起来“赢了 62.5%”，但 CI 从 −16.6 跨到 +33.1 —— **什么都不能说明**。
+同样的改动放到 32 场，CI 宽度大约能减半。所以：**8 场只用来冒烟，
+任何结论至少 32 场，且要看 CI。**
+
 ---
 
 ## 4. 基线快照
@@ -146,10 +187,10 @@ mean(d) ± t(0.975, n-1) · sd(d)/√n
 | 局限 | 影响 |
 |---|---|
 | 只有 32 个种子 | 配对 CI 能压到 ±3 分左右；更大的改动需要加种子 |
-| 同参数同时控制两队 | 想看「我方变强 vs 对手不变」需要改成单边替换（TODO） |
 | `stuck` 含合法 `hold` | 只能看相对变化，不能当绝对故障数 |
 | 犯规只判 G408 / G410 | 其余 G4xx 未实现，`fouls_per_match` 会偏低 |
-| 单场墙钟 ~68 s（4 进程时） | 32 场约 9–10 分钟；想更快只能降 `--n` 或用留出种子抽样 |
+| 单场墙钟随机器负载波动 | 4 进程并发时单场 34–68 s，32 场约 9–10 分钟 |
+| `--candidate-side both` 不是对战 | 两队同参数，只能看动力学，不能宣称变强 |
 
 ---
 

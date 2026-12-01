@@ -132,6 +132,7 @@ class ControlCenter:
         self.seed_var = tk.StringVar(value="7")
         self.n_var = tk.StringVar(value="8")
         self.jobs_var = tk.StringVar(value="1")
+        self.eval_side = tk.StringVar(value="both")
         self.status_var = tk.StringVar(value="就绪")
 
         root.title("BIOBUZZ 控制中心 · 仿真 / 比赛 / AUTO 程序")
@@ -282,16 +283,28 @@ class ControlCenter:
     def _card_eval(self, parent):
         tk = self.tk
         body = self._card(parent, "评估器（固定种子）",
-                          "跑 N 个固定种子，输出胜率 / 均分 / RP / TIP / "
-                          "犯规 / 卡死，并带 95% 置信区间。4 进程 32 场约 10 分钟。")
+                          "跑 N 个固定种子，输出胜率 / 均分 / RP / TIP / 犯规 / "
+                          "卡死，并带 95% 置信区间。4 进程 32 场约 10 分钟。"
+                          "候选 side 选 red/blue = 单边替换（对手保持基线）。")
         row = tk.Frame(body, bg=CARD)
         row.pack(fill="x")
         self._mk(row, "8 场", lambda: self.run_eval(8), primary=True,
                  width=7).pack(side="left")
         self._mk(row, "32 场", lambda: self.run_eval(32),
                  width=7).pack(side="left", padx=6)
-        self._mk(row, "对比基线", self.compare_eval,
-                 width=10).pack(side="left")
+
+        row2 = tk.Frame(body, bg=CARD)
+        row2.pack(fill="x", pady=(6, 0))
+        tk.Label(row2, text="候选", bg=CARD, fg=MUTED,
+                 font=(UI[0], 9)).pack(side="left", padx=(0, 4))
+        om = tk.OptionMenu(row2, self.eval_side, "both", "red", "blue")
+        om.configure(bg=CARD_HI, fg=FG, activebackground="#1f2830",
+                     activeforeground=FG, relief="flat", highlightthickness=0,
+                     font=(UI[0], 9), width=6)
+        om["menu"].configure(bg=CARD_HI, fg=FG, font=(UI[0], 9))
+        om.pack(side="left")
+        self._mk(row2, "对比基线", self.compare_eval,
+                 width=10).pack(side="left", padx=6)
 
     # ---- 5. AUTO
     def _card_auto(self, parent):
@@ -503,7 +516,8 @@ class ControlCenter:
         out = f"logs/eval_{n}_{time.strftime('%Y%m%d-%H%M%S')}.json"
         self.launcher.run("评估", [
             "run_eval.py", "--n", str(n), "--seed", str(seed),
-            "--jobs", str(jobs), "--out", out])
+            "--jobs", str(jobs), "--out", out,
+            "--candidate-side", self.eval_side.get()])
 
     def compare_eval(self):
         from tkinter import filedialog
@@ -526,7 +540,8 @@ class ControlCenter:
         self.launcher.run("评估对比", [
             "run_eval.py", "--n", "32", "--seed", str(self._in(self.seed_var, 0)),
             "--jobs", str(max(1, self._in(self.jobs_var, 4))),
-            "--params", rel, "--compare", base, "--out", out])
+            "--params", rel, "--candidate-side", self.eval_side.get(),
+            "--compare", base, "--out", out])
 
     def run_tests(self):
         self.launcher.run("pytest", ["-m", "pytest", "-q"])

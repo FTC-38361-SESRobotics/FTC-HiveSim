@@ -25,6 +25,8 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
+import numpy as np
+
 from . import rules
 from .params import PolicyParams
 
@@ -106,15 +108,35 @@ def _stuck_events(samples: List[dict]) -> int:
     return events
 
 
-def run_match(seed: int, params: Optional[dict] = None,
-              seconds: Optional[float] = None) -> dict:
-    """跑一场并返回指标（含卡死代理指标）。"""
+def build_policies(seed: int, params: Optional[dict] = None,
+                   side: str = "both") -> dict:
+    """按「候选控制了哪一边」构建双方策略。
+
+    side = "red" / "blue"：**单边替换** —— 候选只换这一边，另一边保持基线参数，
+    这样种子内的分差就是「候选 vs 基线」的直接对战结果；
+    side = "both"：两边同参数（原来的「配置 A / 配置 B」配对比较）。
+    """
     from .policies import ScriptedPolicy
+
+    cand = PolicyParams.from_dict(params) if params else PolicyParams()
+    base = PolicyParams()
+    red_pp = cand if side in ("both", "red") else base
+    blue_pp = cand if side in ("both", "blue") else base
+    rng = np.random.default_rng(int(seed))
+    return {"red": ScriptedPolicy("red", rng, params=red_pp),
+            "blue": ScriptedPolicy("blue", rng, params=blue_pp)}
+
+
+def run_match(seed: int, params: Optional[dict] = None,
+              seconds: Optional[float] = None,
+              side: str = "both") -> dict:
+    """跑一场并返回指标（含卡死代理指标与候选方视角）。"""
     from .runner import MatchRunner
 
-    pp = PolicyParams.from_dict(params) if params else PolicyParams()
+    cand_side = side if side in ("red", "blue") else "red"
     wall0 = time.perf_counter()
-    runner = MatchRunner(seed=seed, visuals=False, field_collision=True)
+    runner = MatchRunner(seed=seed, visuals=False, field_collision=True,
+                         policies=build_policies(seed, params, side))
     samples: List[dict] = []
     next_sample = 0.0
     try:
@@ -139,16 +161,30 @@ def run_match(seed: int, params: Optional[dict] = None,
     wall = time.perf_counter() - wall0
 
     red, blue = result["red"], result["blue"]
-    for side in (red, blue):
-        side["rp_total"] = side.get("rp", {}).get("rp", 0)
+    for s in (red, blue):
+        s["rp_total"] = s.get("rp", {}).get("rp", 0)
+    me = red if cand_side == "red" else blue
+    opp = blue if cand_side == "red" else red
     return {
         "seed": seed,
-        "params": pp.as_dict(),
+        "params": (PolicyParams.from_dict(params) if params
+                   else PolicyParams()).as_dict(),
+        "candidate_side": cand_side,
         "wall_s": round(wall, 2),
         "time": result["time"],
         "winner": result["winner"],
         "red": _side(red),
         "blue": _side(blue),
+        # 候选方视角：单边替换时这就是「候选 vs 基线」的对战结果
+        "cand": {
+            "score": me["score"],
+            "opp_score": opp["score"],
+            "score_diff": me["score"] - opp["score"],
+            "rp": me["rp_total"],
+            "opp_rp": opp["rp_total"],
+            "win": result["winner"] == cand_side,
+            "tips": me["tips"],
+        },
         "tips": red["tips"] + blue["tips"],
         "rp_total": red["rp_total"] + blue["rp_total"],
         "fouls": red["fouls_gained"] + blue["fouls_gained"],
@@ -179,9 +215,17 @@ def summarize(rows: List[dict], wall_s: Optional[float] = None) -> dict:
     wins = {"red": 0, "blue": 0, "tie": 0}
     for r in rows:
         wins[r["winner"]] += 1
+    cand_side = rows[0].get("candidate_side", "red")
+    cand_wins = sum(1 for r in rows if r["winner"] == cand_side)
+    diffs = [_cand_metrics(r)[2] for r in rows]
     out = {
         "n": n,
         "seeds": [r["seed"] for r in rows],
+        "candidate_side": cand_side,
+        "candidate_win_rate": round(cand_wins / n, 3),
+        "candidate_score_mean": round(mean([_cand_metrics(r)[0] for r in rows]), 2),
+        "opponent_score_mean": round(mean([_cand_metrics(r)[1] for r in rows]), 2),
+        "cand_score_diff": paired_ci(diffs),
         "red_mean": round(mean([r["red"]["score"] for r in rows]), 2),
         "blue_mean": round(mean([r["blue"]["score"] for r in rows]), 2),
         "rp_per_match": round(mean([r["rp_total"] for r in rows]), 3),
@@ -203,8 +247,27 @@ def summarize(rows: List[dict], wall_s: Optional[float] = None) -> dict:
 
 
 # ---------------------------------------------------------------- 配对
+def _cand_side_of(row: dict) -> str:
+    return row.get("candidate_side", "red")
+
+
+def _cand_metrics(row: dict) -> tuple:
+    """(候选方得分, 对手得分, 分差)；兼容没有 `cand` 字段的旧快照。"""
+    if row.get("cand"):
+        c = row["cand"]
+        return c["score"], c["opp_score"], c["score_diff"]
+    side = _cand_side_of(row)
+    me = row[side]["score"]
+    opp = row["blue" if side == "red" else "red"]["score"]
+    return me, opp, me - opp
+
+
 def compare(base_rows: List[dict], cand_rows: List[dict]) -> dict:
-    """按 seed 对齐，逐场求差值 + 95% CI。"""
+    """按 seed 对齐，逐场求差值 + 95% CI。
+
+    单边替换时看 `cand_score` / `cand_score_diff`：那是「候选 vs 基线」的直接对战；
+    `red_score` / `blue_score` 只在两边都用同一套参数时才有意义。
+    """
     base = {r["seed"]: r for r in base_rows}
     cand = {r["seed"]: r for r in cand_rows}
     seeds = sorted(set(base) & set(cand))
@@ -214,8 +277,14 @@ def compare(base_rows: List[dict], cand_rows: List[dict]) -> dict:
     def deltas(getter):
         return [getter(cand[s]) - getter(base[s]) for s in seeds]
 
-    out = {"n": len(seeds), "seeds": seeds, "metrics": {}}
+    side = _cand_side_of(cand_rows[0]) if cand_rows else "red"
+    out = {"n": len(seeds), "seeds": seeds,
+           "candidate_side": side, "metrics": {}}
+
     specs = {
+        "cand_score": lambda r: _cand_metrics(r)[0],
+        "opp_score": lambda r: _cand_metrics(r)[1],
+        "cand_score_diff": lambda r: _cand_metrics(r)[2],
         "red_score": lambda r: r["red"]["score"],
         "blue_score": lambda r: r["blue"]["score"],
         "rp_total": lambda r: r["rp_total"],
@@ -224,24 +293,31 @@ def compare(base_rows: List[dict], cand_rows: List[dict]) -> dict:
         "fouls": lambda r: r["fouls"],
     }
     for name, getter in specs.items():
-        d = deltas(getter)
-        out["metrics"][name] = paired_ci(d)
+        out["metrics"][name] = paired_ci(deltas(getter))
 
-    # 参评方在与 baseline 的对局里「多赢了几场」
+    # 候选方在「自己的那些场次」里的头对头表现
+    h2h = [_cand_metrics(r)[2] for r in cand_rows]
+    out["head_to_head"] = paired_ci(h2h)
+    out["candidate_wins"] = sum(1 for r in cand_rows
+                                if r["winner"] == _cand_side_of(r))
+    out["candidate_win_rate"] = round(out["candidate_wins"] / len(cand_rows), 3) \
+        if cand_rows else 0.0
+
     better = sum(1 for s in seeds
-                 if cand[s]["red"]["score"] > base[s]["red"]["score"])
+                 if _cand_metrics(cand[s])[2] > _cand_metrics(base[s])[2])
     worse = sum(1 for s in seeds
-                if cand[s]["red"]["score"] < base[s]["red"]["score"])
-    out["red_wins"] = {"better": better, "worse": worse,
-                       "same": len(seeds) - better - worse}
+                if _cand_metrics(cand[s])[2] < _cand_metrics(base[s])[2])
+    out["cand_better"] = {"better": better, "worse": worse,
+                          "same": len(seeds) - better - worse}
     return out
 
 
 # ---------------------------------------------------------------- 驱动
 def evaluate(seed0: int, n: int, jobs: int,
              params: Optional[dict] = None,
-             seconds: Optional[float] = None) -> dict:
-    jobs_list = [(seed0 + i, params, seconds) for i in range(n)]
+             seconds: Optional[float] = None,
+             side: str = "both") -> dict:
+    jobs_list = [(seed0 + i, params, seconds, side) for i in range(n)]
     t0 = time.perf_counter()
     if jobs > 1 and n > 1:
         with ProcessPoolExecutor(max_workers=jobs) as ex:
@@ -253,8 +329,8 @@ def evaluate(seed0: int, n: int, jobs: int,
 
 
 def _run_job(job) -> dict:
-    seed, params, seconds = job
-    return run_match(seed, params, seconds)
+    seed, params, seconds, side = job
+    return run_match(seed, params, seconds, side)
 
 
 def _git_rev(root: Path) -> str:
@@ -267,7 +343,8 @@ def _git_rev(root: Path) -> str:
 
 
 def build_snapshot(payload: dict, params: PolicyParams,
-                   seed0: int, jobs: int, root: Path) -> dict:
+                   seed0: int, jobs: int, root: Path,
+                   side: str = "both") -> dict:
     try:
         import mujoco
         mj = mujoco.__version__
@@ -282,6 +359,7 @@ def build_snapshot(payload: dict, params: PolicyParams,
         "mujoco": mj,
         "seed0": seed0,
         "jobs": jobs,
+        "candidate_side": side,
         "params": params.as_dict(),
         "summary": payload["summary"],
         "matches": payload["matches"],
@@ -303,6 +381,10 @@ def main(argv: Optional[list] = None) -> int:
     ap.add_argument("--jsonl", default=None, help="把逐场结果写成 JSONL")
     ap.add_argument("--params", default=None,
                     help="PolicyParams 的 JSON/YAML（当作 candidate）")
+    ap.add_argument("--candidate-side", choices=["red", "blue", "both"],
+                    default="both",
+                    help="候选参数控制哪一边：red/blue = 单边替换（对手保持基线），"
+                         "both = 两边同参数（默认）")
     ap.add_argument("--compare", default=None,
                     help="与已有的 baseline JSON 做配对比较")
     ap.add_argument("--seconds", type=float, default=None,
@@ -311,12 +393,24 @@ def main(argv: Optional[list] = None) -> int:
 
     root = Path(__file__).resolve().parents[3]
     params = PolicyParams.load(args.params) if args.params else PolicyParams()
+    side = args.candidate_side
 
     payload = evaluate(args.seed, args.n, args.jobs,
                        params.as_dict() if args.params else None,
-                       args.seconds)
+                       args.seconds, side)
     summary = payload["summary"]
     print(json.dumps(summary, ensure_ascii=False, indent=2))
+
+    if side == "both":
+        print("\n提示：--candidate-side both 时两队都用候选参数，"
+              "看 red/blue 均分；要做「候选 vs 基线」对战请用 --candidate-side red 或 blue。")
+    else:
+        print(f"\n单边替换：候选 = {side}（对手 = "
+              f"{'blue' if side == 'red' else 'red'} 保持基线参数）")
+        print(f"  候选胜率 {summary['candidate_win_rate']:.1%}"
+              f"  ({summary['candidate_win_rate'] * summary['n']:.0f}/{summary['n']})")
+        h2h = summary["cand_score_diff"]
+        print(f"  头对头分差 {_fmt_ci(h2h)}")
 
     if args.jsonl:
         p = Path(args.jsonl)
@@ -327,7 +421,7 @@ def main(argv: Optional[list] = None) -> int:
         print(f"逐场写入 {p}")
 
     if args.out:
-        snap = build_snapshot(payload, params, args.seed, args.jobs, root)
+        snap = build_snapshot(payload, params, args.seed, args.jobs, root, side)
         p = Path(args.out)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(snap, ensure_ascii=False, indent=2),
@@ -341,13 +435,17 @@ def main(argv: Optional[list] = None) -> int:
             print(f"{args.compare}: 没有 matches 明细，无法配对比较")
             return 2
         cmp = compare(base_rows, payload["matches"])
-        print("\n配对比较（candidate − baseline，按 seed 对齐）")
+        print(f"\n配对比较（candidate − baseline，按 seed 对齐；"
+              f"候选方 = {cmp['candidate_side']}）")
         for name, ci in cmp["metrics"].items():
-            print(f"  {name:12s} {_fmt_ci(ci)}")
-        print(f"  red_score 更好 / 更差 / 持平: "
-              f"{cmp['red_wins']['better']} / {cmp['red_wins']['worse']} / "
-              f"{cmp['red_wins']['same']}")
-        print(f"  配对样本数 n = {cmp['n']}")
+            print(f"  {name:16s} {_fmt_ci(ci)}")
+        h2h = cmp["head_to_head"]
+        print(f"  头对头分差（候选自己的 {h2h['n']} 场）{_fmt_ci(h2h)}")
+        print(f"  候选胜率 {cmp['candidate_win_rate']:.1%}"
+              f"（{cmp['candidate_wins']}/{cmp['n']}）")
+        print(f"  分差更好 / 更差 / 持平: "
+              f"{cmp['cand_better']['better']} / {cmp['cand_better']['worse']} / "
+              f"{cmp['cand_better']['same']}")
         if args.out:
             snap = json.loads(Path(args.out).read_text(encoding="utf-8"))
             snap["compare_to"] = args.compare

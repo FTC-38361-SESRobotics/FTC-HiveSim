@@ -48,11 +48,21 @@
 - **基线锁定** `docs/baselines/baseline_v020.json`：seed 0–31，32 场，4 进程，
   实测 **红 103.81 / 蓝 97.84，RP 4.06，TIP 6.81，卡死 18.09/场，537 s**。
   红−蓝分差 +5.97，95% CI [−3.45, +15.39]（跨 0）→ 场地对称、胜率差是噪声。
-- 控制中心新增「评估器」卡片：8 场 / 32 场 / 对比基线。
+- 控制中心新增「评估器」卡片：8 场 / 32 场 / 对比基线，可选候选方（both/red/blue）。
 - `docs/EVAL.md`：指标口径、配对 CI 判读、基线格式与局限。
 
+### 评估器：单边替换（head-to-head）
+- `--candidate-side red|blue`：候选只控制一队，**对手保持基线参数**，
+  这才是「比现在强不强」的正确问法。默认 `both` 保留原来的「两边同参数」模式。
+- 每场记录 `candidate_side` 与 `cand`（候选分 / 对手分 / 分差 / 胜负）。
+- 汇总新增 `candidate_win_rate`、`candidate_score_mean`、`opponent_score_mean`、
+  `cand_score_diff`（种子内 95% CI）。
+- 配对比较新增 `head_to_head`（候选自己那些场的「候选 − 对手」均值 + CI），
+  以及 `cand_better/worse/same`。
+- 已验证：默认配置（`both`）在 seed 0–7 上与 v0.2.0 记录**逐场一致**。
+
 ### 测试
-- `pytest -q` → **142 passed**（原 38 + AUTO 62 + 控制中心 7 + P0 35）。
+- `pytest -q` → **149 passed**（原 38 + AUTO 62 + 控制中心 7 + P0/单边替换 42）。
   AUTO 格式/解释器、参数表、统计函数的用例都是纯逻辑，1 s 内跑完；
   端到端只跑 2 次仿真。
 

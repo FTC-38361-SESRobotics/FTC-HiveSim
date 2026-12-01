@@ -130,8 +130,28 @@ def test_summarize_shape_and_values():
     assert s["tips_per_match"] == pytest.approx(6.0)
     assert s["stuck_per_match"] == 0.0
     for key in ("seeds", "rp_per_match", "fouls_per_match", "auto_points_mean",
-                "flower_points_mean", "garden_points_mean", "match_wall_s_mean"):
+                "flower_points_mean", "garden_points_mean", "match_wall_s_mean",
+                "candidate_side", "candidate_win_rate", "cand_score_diff"):
         assert key in s
+
+
+def test_summarize_candidate_side_red_by_default():
+    s = summarize([_row(0, 100, 90), _row(1, 120, 80)])
+    assert s["candidate_side"] == "red"
+    assert s["candidate_win_rate"] == 1.0
+    assert s["candidate_score_mean"] == pytest.approx(110.0)
+    assert s["opponent_score_mean"] == pytest.approx(85.0)
+    assert s["cand_score_diff"]["mean"] == pytest.approx(25.0)
+
+
+def test_summarize_candidate_side_blue():
+    row = _row(0, 90, 100, winner="blue")
+    row["candidate_side"] = "blue"
+    s = summarize([row])
+    assert s["candidate_side"] == "blue"
+    assert s["candidate_win_rate"] == 1.0
+    assert s["candidate_score_mean"] == pytest.approx(100.0)
+    assert s["cand_score_diff"]["mean"] == pytest.approx(10.0)
 
 
 def test_summarize_empty():
@@ -145,7 +165,29 @@ def test_compare_aligns_by_seed():
     out = compare(base, cand)
     assert out["n"] == 2
     assert out["metrics"]["red_score"]["mean"] == pytest.approx(0.0)   # +10 与 -10
-    assert out["red_wins"] == {"better": 1, "worse": 1, "same": 0}
+    assert out["cand_better"] == {"better": 1, "worse": 1, "same": 0}
+    assert out["candidate_side"] == "red"
+
+
+def test_compare_head_to_head_is_within_run():
+    """单边替换时，头对头分差来自候选自己的那些场次，而不是跨配置差值。"""
+    cand = [_row(0, 120, 100), _row(1, 110, 100)]
+    out = compare([_row(0, 100, 100), _row(1, 100, 100)], cand)
+    assert out["head_to_head"]["n"] == 2
+    assert out["head_to_head"]["mean"] == pytest.approx(15.0)   # (20 + 10) / 2
+    assert out["candidate_win_rate"] == 1.0
+
+
+def test_compare_uses_candidate_side_blue():
+    base = [_row(0, 100, 100)]
+    cand = []
+    row = _row(0, 100, 120, winner="blue")
+    row["candidate_side"] = "blue"
+    cand.append(row)
+    out = compare(base, cand)
+    assert out["candidate_side"] == "blue"
+    assert out["metrics"]["cand_score"]["mean"] == pytest.approx(20.0)
+    assert out["candidate_win_rate"] == 1.0
 
 
 def test_compare_ignores_unpaired_seeds():
@@ -166,3 +208,36 @@ def test_compare_reports_stuck_and_fouls():
     out = compare(base, cand)
     assert out["metrics"]["stuck"]["mean"] == pytest.approx(-3.0)
     assert out["metrics"]["fouls"]["mean"] == pytest.approx(-1.0)
+
+
+# ---------------------------------------------------------------- 单边替换
+def test_build_policies_single_side_uses_candidate():
+    from biobuzz_sim.match.eval import build_policies
+    from biobuzz_sim.match.params import PolicyParams
+
+    cand = {"farm_timeout_s": 25.0}
+    red_side = build_policies(1, cand, "red")
+    assert red_side["red"].params.farm_timeout_s == 25.0
+    assert red_side["blue"].params == PolicyParams()          # 对手保持基线
+
+    blue_side = build_policies(1, cand, "blue")
+    assert blue_side["blue"].params.farm_timeout_s == 25.0
+    assert blue_side["red"].params == PolicyParams()
+
+
+def test_build_policies_both_sides():
+    from biobuzz_sim.match.eval import build_policies
+
+    both = build_policies(1, {"farm_timeout_s": 25.0}, "both")
+    assert both["red"].params.farm_timeout_s == 25.0
+    assert both["blue"].params.farm_timeout_s == 25.0
+
+
+def test_build_policies_defaults_match_baseline():
+    from biobuzz_sim.match.eval import build_policies
+    from biobuzz_sim.match.params import PolicyParams
+
+    pol = build_policies(3)
+    assert pol["red"].params == PolicyParams()
+    assert pol["blue"].params == PolicyParams()
+    assert pol["red"].alliance == "red" and pol["blue"].alliance == "blue"
