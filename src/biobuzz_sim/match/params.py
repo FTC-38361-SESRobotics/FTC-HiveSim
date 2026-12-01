@@ -49,7 +49,10 @@ class PolicyParams:
     garden_max_total: int = 8
     # 距离花口多近算「这基花放过了」（一台车只放 1 个 NECTAR）
     flower_reach_m: float = 0.75
-    # 没有可捡的球时两台车的游走点
+    # 没有可捡的球时两台车的游走点。
+    # ⚠ 这两个值**故意不对称**（(−1.1,−1.2) vs (1.1,−1.2)）：
+    #   改成「标准 180° 镜像」(1.1, +1.2) 实测让蓝方少 8 分（101.1:91.0）。
+    #   它们是调参量，不是规则常数 —— 详见 docs/SYMMETRY.md §7。
     roam_red: Tuple[float, float] = (-1.1, -1.2)
     roam_blue: Tuple[float, float] = (1.1, -1.2)
 

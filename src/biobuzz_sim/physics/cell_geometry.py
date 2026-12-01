@@ -92,3 +92,45 @@ def point_in_cell(local_xyz, idx: int, margin: float = 0.02) -> bool:
 def mouth_point_local(idx: int) -> List[float]:
     """格口中心（body 局部）。"""
     return [0.0, CELL_Y_MOUTH[idx], 0.5 * (FLOOR_Z + TOP_Z)]
+
+
+# ---------------------------------------------------------------- 联盟翻转
+# CAD 实测（2026-12-01）：蓝方 HIVE 是红方的 **180° 旋转**，不是平移。
+#   红 hive bbox y[-0.638, +0.510]；蓝 hive bbox y[-0.510, +0.638] = −红
+#   红 centroid (-0.324,-0.045)；蓝 (+0.325,+0.047) = −红
+# 所以蓝方的 CELL 几何必须在 body 局部绕 z 转 180°：(x, y, z) → (−x, −y, z)。
+# 盒子是轴对齐的，半长不变、朝向不变，只有位置取反。
+BLUE_FLIP = True
+
+
+def flip_local(alliance: str, vec) -> List[float]:
+    """把 body 局部的点换到「该联盟的 CELL 朝向」坐标系。"""
+    if alliance == "blue" and BLUE_FLIP:
+        return [-float(vec[0]), -float(vec[1]), float(vec[2])]
+    return [float(vec[0]), float(vec[1]), float(vec[2])]
+
+
+def cell_center_local(idx: int, alliance: str = "red") -> List[float]:
+    return flip_local(alliance, [0.0, cell_center_y(idx),
+                                 0.5 * (FLOOR_Z + TOP_Z)])
+
+
+def mouth_point_local_for(idx: int, alliance: str = "red") -> List[float]:
+    return flip_local(alliance, mouth_point_local(idx))
+
+
+def mouth_dir_for(idx: int, alliance: str = "red") -> int:
+    d = CELL_MOUTH_SIGN[idx]
+    return -d if (alliance == "blue" and BLUE_FLIP) else d
+
+
+def cell_boxes_for(hp, alliance: str = "red") -> List[Dict[str, List[float]]]:
+    """按联盟翻转后的碰撞盒（蓝方绕 z 转 180°）。"""
+    if not (alliance == "blue" and BLUE_FLIP):
+        return cell_boxes(hp)
+    out = []
+    for b in cell_boxes(hp):
+        px, py, pz = b["pos"]
+        out.append({"pos": [-px, -py, pz], "half": list(b["half"]),
+                    "quat": [1.0, 0.0, 0.0, 0.0]})
+    return out

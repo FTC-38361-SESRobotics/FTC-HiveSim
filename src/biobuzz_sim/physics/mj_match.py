@@ -261,8 +261,17 @@ class MjMatch:
             x = sign * hp.hive_x_m
             bx, by = x, -p_y
             bz = hp.bearing_z_m - p_z
+            # CAD 实测（2026-12-01）：蓝方 HIVE 是红方的 180° 旋转，不是平移。
+            # 所以蓝方机身绕 z 转 π：CELL / 格口 / 铰链方向全部自动镜像，
+            # 机身 y 偏移随之取反（铰链仍落在世界 y=0 上）。
+            # 视觉网格由 mj_scene 反向补偿（见 build_hive_assets）。
+            if alliance == "blue":
+                by = -by
+                orient = ' euler="0 0 3.141592653589793"'
+            else:
+                orient = ""
             parts.append(f'    <body name="hive_{alliance}" '
-                         f'pos="{_f(bx)} {_f(by)} {_f(bz)}">')
+                         f'pos="{_f(bx)} {_f(by)} {_f(bz)}"{orient}>')
             parts.append(f'      <joint name="hive_{alliance}_hinge" type="hinge" axis="1 0 0" '
                          f'pos="0 {_f(p_y)} {_f(p_z)}" '
                          f'damping="{_f(hp.angular_damping)}"/>')

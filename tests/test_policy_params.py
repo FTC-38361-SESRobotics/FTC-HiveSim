@@ -25,7 +25,7 @@ def test_defaults_match_v020_hardcoded_values():
     assert p.garden_max_total == 8                 # sum(...) < 8
     assert p.flower_reach_m == 0.75                # 0.75 ** 2
     assert p.roam_red == (-1.1, -1.2)
-    assert p.roam_blue == (1.1, -1.2)
+    assert p.roam_blue == (1.1, -1.2)     # 故意不对称，见 params.py 注释
 
 
 def test_scripted_policy_default_params_are_defaults():

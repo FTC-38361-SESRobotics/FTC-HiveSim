@@ -125,8 +125,11 @@ def build_hive_assets() -> Tuple[str, str, str]:
         if comp == "red_hive":
             rot, off = '', ''
         else:
-            rot = ' euler="1.0471976 0 0"'
-            off = ' pos="0 -0.076 0"'
+            # 蓝色 HIVE 的机身已经绕 z 转了 π（CAD 实测：两侧是 180° 旋转对称），
+            # 网格必须反向补偿，否则视觉会跟着转 180°。
+            # Rz(π)·Rx(60°) 的四元数 = (w,x,y,z) = (0, 0, 0.5, 0.8660254)，位置 y 取反。
+            rot = ' quat="0 0 0.5 0.8660254"'
+            off = ' pos="0 0.076 0"'
         by_comp[comp].append(
             f'      <geom type="mesh" mesh="{mname}" material="{mat_name}"{rot}{off} '
             'contype="0" conaffinity="0" group="1" castshadow="false"/>'
