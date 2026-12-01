@@ -233,6 +233,7 @@ class ControlCenter:
         self._card_sandbox(inner)
         self._card_match(inner)
         self._card_batch(inner)
+        self._card_eval(inner)
         self._card_auto(inner)
         self._card_tests(inner)
         self._card_docs(inner)
@@ -277,7 +278,22 @@ class ControlCenter:
         self._mk(row, "开始", self.run_batch, primary=True,
                  width=8).pack(side="left")
 
-    # ---- 4. AUTO
+    # ---- 4. 评估器
+    def _card_eval(self, parent):
+        tk = self.tk
+        body = self._card(parent, "评估器（固定种子）",
+                          "跑 N 个固定种子，输出胜率 / 均分 / RP / TIP / "
+                          "犯规 / 卡死，并带 95% 置信区间。4 进程 32 场约 10 分钟。")
+        row = tk.Frame(body, bg=CARD)
+        row.pack(fill="x")
+        self._mk(row, "8 场", lambda: self.run_eval(8), primary=True,
+                 width=7).pack(side="left")
+        self._mk(row, "32 场", lambda: self.run_eval(32),
+                 width=7).pack(side="left", padx=6)
+        self._mk(row, "对比基线", self.compare_eval,
+                 width=10).pack(side="left")
+
+    # ---- 5. AUTO
     def _card_auto(self, parent):
         body = self._card(parent, "AUTO 程序（上传）",
                           "载入 JSON / YAML 例程：只跑前 30 s，或 AUTO + AI 整场。"
@@ -309,8 +325,8 @@ class ControlCenter:
     # ---- 5. 测试
     def _card_tests(self, parent):
         body = self._card(parent, "运行测试",
-                          "pytest -q：100 个用例，含 AUTO 格式/解释器/端到端，"
-                          "约 2 分钟（只跑纯逻辑的快很多）。")
+                          "pytest -q：全部用例（约 2 分钟，含 AUTO 格式 / 解释器 / "
+                          "端到端）。只跑 AUTO 的纯逻辑用例只要 1 秒。")
         self._mk(body, "全部测试", self.run_tests, primary=True,
                  width=12).pack(side="left")
         self._mk(body, "只跑 AUTO", self.run_tests_auto,
@@ -480,6 +496,37 @@ class ControlCenter:
         self.launcher.run("AUTO 窗口", [
             "run_match.py", "--auto", *args, "--mode", mode,
             "--seed", str(self._in(self.seed_var, 7))], gui=True)
+
+    def run_eval(self, n: int):
+        jobs = max(1, self._in(self.jobs_var, 4))
+        seed = self._in(self.seed_var, 0)
+        out = f"logs/eval_{n}_{time.strftime('%Y%m%d-%H%M%S')}.json"
+        self.launcher.run("评估", [
+            "run_eval.py", "--n", str(n), "--seed", str(seed),
+            "--jobs", str(jobs), "--out", out])
+
+    def compare_eval(self):
+        from tkinter import filedialog
+        path = filedialog.askopenfilename(
+            title="选择 candidate 的 PolicyParams（JSON / YAML）",
+            initialdir=str(self.root_path),
+            filetypes=[("参数文件", "*.json *.yaml *.yml"), ("所有文件", "*.*")])
+        if not path:
+            return
+        full = Path(path)
+        try:
+            rel = str(full.relative_to(self.root_path)).replace("\\", "/")
+        except ValueError:
+            rel = str(full)
+        base = "docs/baselines/baseline_v020.json"
+        if not (self.root_path / base).is_file():
+            self._log("err", "评估", f"找不到基线 {base}，先跑一次「32 场」")
+            return
+        out = f"logs/compare_{time.strftime('%Y%m%d-%H%M%S')}.json"
+        self.launcher.run("评估对比", [
+            "run_eval.py", "--n", "32", "--seed", str(self._in(self.seed_var, 0)),
+            "--jobs", str(max(1, self._in(self.jobs_var, 4))),
+            "--params", rel, "--compare", base, "--out", out])
 
     def run_tests(self):
         self.launcher.run("pytest", ["-m", "pytest", "-q"])

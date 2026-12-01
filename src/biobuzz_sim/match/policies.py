@@ -12,6 +12,7 @@ from typing import Dict, Optional, Protocol
 from . import rules
 from .actions import Action
 from .observation import BallObs, Observation, RobotObs
+from .params import PolicyParams
 
 
 class Policy(Protocol):
@@ -20,10 +21,12 @@ class Policy(Protocol):
 
 
 class ScriptedPolicy:
-    def __init__(self, alliance: str, rng, label: str = "rusher"):
+    def __init__(self, alliance: str, rng, label: str = "rusher",
+                 params: PolicyParams | None = None):
         self.alliance = alliance
         self.rng = rng
         self.label = label
+        self.params = params or PolicyParams()
         self.my_keys = ("A", "B") if alliance == "red" else ("C", "D")
         self.mode = "farm"            # farm：攒球；attack：去投
         self.claims: Dict[int, str] = {}
@@ -42,7 +45,8 @@ class ScriptedPolicy:
         hive = obs.hives.get(self.alliance)
         carried = {r.key: r.carried for r in my}
         total = sum(carried.values())
-        limit = 4
+        params = self.params
+        limit = params.carry_limit
 
         # 认领清理
         live = {b.id for b in obs.balls}
@@ -54,7 +58,8 @@ class ScriptedPolicy:
             self.mode = "attack"
         elif self.mode == "attack" and total == 0:
             self.mode = "farm"
-        if (obs.remaining < 20.0 or self.farm_t > 40.0) and total > 0:
+        if (obs.remaining < params.force_attack_remaining_s
+                or self.farm_t > params.farm_timeout_s) and total > 0:
             self.mode = "attack"
         if self.mode == "farm":
             self.farm_t += dt
@@ -66,7 +71,7 @@ class ScriptedPolicy:
             stance = (hive.stances[i] if hive is not None else None)
             # v2 末段：先花（NECTAR），最后 10 s 停车
             has_nectar = any("NECTAR" in k for k in r.carrying)
-            if obs.remaining <= 10.0:
+            if obs.remaining <= params.park_remaining_s:
                 acts[r.key] = Action("park", target=self._loading_center())
                 continue
             if obs.remaining <= rules.NECTAR_UNLOCK_REMAINING_S and has_nectar:
@@ -75,13 +80,13 @@ class ScriptedPolicy:
                     acts[r.key] = Action("flower", target=(fl.x, fl.y))
                     # 到花口附近就算"这基花已放过了"，一台车只放 1 个 NECTAR：
                     # 花筒容量有限，堆多了会把前面的 NECTAR 顶出 scoring volume
-                    if (fl.x - r.x) ** 2 + (fl.y - r.y) ** 2 < 0.75 ** 2:
+                    if (fl.x - r.x) ** 2 + (fl.y - r.y) ** 2 < params.flower_reach_m ** 2:
                         self.placed_flowers.add(fl.idx)
                     continue
             # 花园：末段没有 NECTAR、球又不够翻 HIVE 时，把 POLLEN 放进自家 GARDEN
-            if (obs.remaining <= 12.0 and not has_nectar
+            if (obs.remaining <= params.garden_remaining_s and not has_nectar
                     and any(k == "POLLEN" for k in r.carrying)
-                    and sum(rr.carried for rr in my) < 8):
+                    and sum(rr.carried for rr in my) < params.garden_max_total):
                 acts[r.key] = Action("garden", target=self._garden_center())
                 continue
             if self.mode == "attack" and r.carried > 0 and stance is not None:
@@ -150,7 +155,7 @@ class ScriptedPolicy:
         return best
 
     def _roam_xy(self):
-        return (-1.1, -1.2) if self.alliance == "red" else (1.1, -1.2)
+        return self.params.roam_xy(self.alliance)
 
 
 class ManualPolicy:

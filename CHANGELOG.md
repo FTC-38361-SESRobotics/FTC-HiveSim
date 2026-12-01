@@ -35,9 +35,26 @@
 - `run_match.py` 支持 `--auto <file> --mode auto-only|full --seed N`。
 - `pyproject.toml` 新增 `biobuzz-center` 入口。
 
+### 评估器 / 参数化（P0，同日）
+- **`PolicyParams`**（`match/params.py`）：把 `ScriptedPolicy` 散落的 10 个硬编码
+  阈值收成一份可 JSON/YAML 序列化、带范围校验的参数表。**默认值与 v0.2.0
+  逐字相同**，`tests/test_policy_params.py` 锁死，改默认值会让测试红。
+- **`run_eval.py`**（`match/eval.py`）：固定种子批量评估。
+  - 指标：胜率 / MATCH 均分 / RP / TIP / 花 / 花园 / 残留 / 犯规 /
+    **卡死（代理指标）** / 单场耗时；
+  - 配对比较按 seed 对齐，报逐场差值均值 + **95% t 置信区间**（自带 t 表，
+    不引入 scipy）；
+  - 快照带 git / Python / MuJoCo 版本，可长期对比。
+- **基线锁定** `docs/baselines/baseline_v020.json`：seed 0–31，32 场，4 进程，
+  实测 **红 103.81 / 蓝 97.84，RP 4.06，TIP 6.81，卡死 18.09/场，537 s**。
+  红−蓝分差 +5.97，95% CI [−3.45, +15.39]（跨 0）→ 场地对称、胜率差是噪声。
+- 控制中心新增「评估器」卡片：8 场 / 32 场 / 对比基线。
+- `docs/EVAL.md`：指标口径、配对 CI 判读、基线格式与局限。
+
 ### 测试
-- `pytest -q` → **107 passed**（原 38 + AUTO 62 + 控制中心 7）。
-  AUTO 格式/解释器用例是纯逻辑（1 s 内跑完），端到端只跑 2 次仿真。
+- `pytest -q` → **142 passed**（原 38 + AUTO 62 + 控制中心 7 + P0 35）。
+  AUTO 格式/解释器、参数表、统计函数的用例都是纯逻辑，1 s 内跑完；
+  端到端只跑 2 次仿真。
 
 ## v0.2.0 — 2026-11-29
 
