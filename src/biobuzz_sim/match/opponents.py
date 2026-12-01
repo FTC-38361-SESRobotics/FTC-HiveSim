@@ -17,6 +17,7 @@ from .opponent import (ThreatModel, block_target, enemy_of, estimate_threat,
                        poach_ball)
 from .params import PolicyParams
 from .policies import ScriptedPolicy
+from .utility import DEFAULT as DEFAULT_UTILITY, UtilityParams, choose_actions
 
 ROLES = ("rusher", "blocker", "poacher")
 
@@ -164,9 +165,89 @@ class CounterPolicy:
 def make_opponent(name: str, alliance: str, rng,
                   params: Optional[PolicyParams] = None):
     """按名字造一个对手；未知名字直接报错（不静默退回基线）。"""
+    if name == "counter_utility":
+        return UtilityOpponent(alliance, rng, params=params)
     roles = OPPONENTS.get(name)
     if roles is None:
-        raise KeyError(f"未知对手 {name!r}（允许：{', '.join(OPPONENTS)}）")
+        raise KeyError(f"未知对手 {name!r}（允许：{', '.join(opponent_names())}）")
     if roles == ("rusher", "rusher"):
         return ScriptedPolicy(alliance, rng, params=params)
     return CounterPolicy(alliance, rng, roles=roles, params=params)
+
+
+def opponent_names() -> Tuple[str, ...]:
+    return tuple(OPPONENTS) + ("counter_utility",)
+
+
+class UtilityOpponent:
+    """M2：用 `utility.choose_actions` 对基础策略的动作做效用重排。
+
+    不重新发明攒球/投篮/放花的逻辑 —— 那部分沿用 `ScriptedPolicy`，
+    只在「有没有更值的动作」上做一次一阶比较。
+    """
+
+    def __init__(self, alliance: str, rng,
+                 params: Optional[PolicyParams] = None,
+                 utility: Optional[UtilityParams] = None,
+                 max_events: int = 400):
+        self.alliance = alliance
+        self.rng = rng
+        self.enemy = enemy_of(alliance)
+        self.my_keys = ("A", "B") if alliance == "red" else ("C", "D")
+        self.base = ScriptedPolicy(alliance, rng, params=params)
+        self.uparams = utility or DEFAULT_UTILITY
+        self.events: List[dict] = []
+        self._max_events = max_events
+        self.swaps = 0
+        self.defences = 0
+        self.last_utility: Dict[str, float] = {}
+        self.last_threat = None
+        self._last_kind: Dict[str, str] = {}
+
+    @property
+    def params(self) -> PolicyParams:
+        return self.base.params
+
+    def act(self, obs: Observation) -> Dict[str, Action]:
+        base = self.base.act(obs)
+        self.last_threat = estimate_threat(obs, self.enemy)
+        chosen, best = choose_actions(obs, self.my_keys, base, self.uparams)
+
+        for key, action in chosen.items():
+            before = base.get(key) or Action()
+            if action.kind != before.kind:
+                started = self._last_kind.get(key) != action.kind
+                if started:
+                    self.swaps += 1          # 只数「改写」的回合，不数 tick
+                    if len(self.events) < self._max_events:
+                        self.events.append({
+                            "t": round(float(obs.time), 2), "robot": key,
+                            "kind": action.kind,
+                            "detail": f"{before.kind} → {action.kind}"})
+                    if action.kind == "goto":
+                        self.defences += 1
+                self._last_kind[key] = action.kind
+            else:
+                self._last_kind.pop(key, None)
+            opt = best.get(key)
+            if opt is not None:
+                self.last_utility[key] = round(opt.utility, 2)
+        return chosen
+
+    def snapshot(self) -> dict:
+        t = self.last_threat
+        return {
+            "alliance": self.alliance,
+            "roles": ["utility", "utility"],
+            "utility_swaps": self.swaps,
+            "defences": self.defences,
+            # 与 CounterPolicy 对齐的字段名，让评估汇总能统一读
+            "blocks": self.defences,
+            "poaches": 0,
+            "utility": dict(self.last_utility),
+            "threat": None if t is None else {
+                "level": t.level,
+                "balls_to_tip": t.balls_to_tip,
+            },
+            "events": list(self.events),
+        }

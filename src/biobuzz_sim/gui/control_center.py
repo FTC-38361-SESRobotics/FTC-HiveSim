@@ -31,8 +31,8 @@ UI_B = ("Microsoft YaHei UI", 11, "bold")
 
 # 与 match/opponents.py 的 OPPONENTS 保持一致。
 # 这里写死是为了让控制中心在没装 mujoco 时也能启动（不能 import 那个包）。
-OPPONENT_NAMES = ("scripted_v020", "counter_blocker",
-                  "counter_poacher", "counter_mix")
+OPPONENT_NAMES = ("scripted_v020", "counter_blocker", "counter_poacher",
+                  "counter_mix", "counter_utility")
 
 
 # ---------------------------------------------------------------- 路径 / 环境
