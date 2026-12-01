@@ -63,6 +63,27 @@ python run_batch.py --n 20 --seed 0 --out logs/matches.jsonl
 
 实现细节、实测数据和设计取舍见 [docs/MATCH.md](docs/MATCH.md)。
 
+## 控制中心（一个窗口开全部程序）
+
+```bash
+python run_center.py
+```
+
+![控制中心](docs/images/control_center.png)
+
+左边是各个入口，右边是统一的输出终端：
+
+| 卡片 | 作用 |
+|---|---|
+| HIVE 翻转沙盒 | 打开 `run.py` |
+| AI 比赛 | 打开 `run_match.py`（可指定 seed） |
+| 批量跑分 | 场数 / seed / 进程数 → `run_batch.py` |
+| AUTO 程序（上传） | 浏览 / 校验 / 只跑 AUTO / 整场 / 在比赛窗口打开 |
+| 运行测试 | `pytest -q` |
+| 文档与目录 | 打开文档或直接跳目录 |
+
+顶部有环境检查（缺依赖会标红），底部显示当前根目录。
+
 ## 上传你自己的 AUTO 程序
 
 写一份 JSON / YAML 例程，让前 30 s 按你的剧本跑，后 130 s 交回 AI：

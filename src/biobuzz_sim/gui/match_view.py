@@ -1,6 +1,7 @@
 """比赛模式桌面窗口：AI vs AI，实时记分牌 / 时钟 / 相机 / 重开。
 
     python run_match.py
+    python run_match.py --auto examples/auto/red_2bot.json --mode auto-only
 
 键盘（勾选「玩家接管红队」后生效）：
   W/S/A/D  让红队 A 车在场地上移动（按 0.6 m 步进给目标点）
@@ -10,6 +11,7 @@
 """
 from __future__ import annotations
 
+import json
 import math
 import sys
 import time
@@ -19,14 +21,16 @@ import mujoco
 import numpy as np
 
 try:
+    from biobuzz_sim.auto import AutoInterpreter, AutoLoadError, load_auto
     from biobuzz_sim.match import MatchRunner
     from biobuzz_sim.match.actions import Action
-    from biobuzz_sim.match.policies import ManualPolicy, ScriptedPolicy
+    from biobuzz_sim.match.policies import ManualPolicy, PhasePolicy, ScriptedPolicy
 except ImportError:                      # 直接跑脚本时把 src/ 加进 sys.path
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
+    from biobuzz_sim.auto import AutoInterpreter, AutoLoadError, load_auto
     from biobuzz_sim.match import MatchRunner
     from biobuzz_sim.match.actions import Action
-    from biobuzz_sim.match.policies import ManualPolicy, ScriptedPolicy
+    from biobuzz_sim.match.policies import ManualPolicy, PhasePolicy, ScriptedPolicy
 
 W, H = 960, 640
 GUI_BG = "#14181d"
@@ -48,37 +52,71 @@ CAMERAS = {
 class MatchView:
     """渲染 + 相机（与 Tk 解耦，便于以后换成别的壳）。"""
 
-    def __init__(self, seed: int = 7, width: int = W, height: int = H):
+    def __init__(self, seed: int = 7, width: int = W, height: int = H,
+                 auto_program=None, auto_mode: str = "full"):
         self.seed = int(seed)
-        self.runner = MatchRunner(seed=self.seed, visuals=True,
-                                  field_collision=True)
         self.W, self.H = int(width), int(height)
+        # 用户上传的 AUTO 程序（None = 纯 AI 对 AI）
+        self.auto_program = auto_program
+        self.auto_mode = auto_mode if auto_mode in ("full", "auto_only") else "full"
+        self.auto_interp = None
+        self.renderer = None
+        self._build()
+
+    # ------------------------------------------------ 构建 / 重开
+    def _make_runner(self) -> MatchRunner:
+        prog = self.auto_program
+        if prog is None:
+            return MatchRunner(seed=self.seed, visuals=True,
+                               field_collision=True)
+        auto = AutoInterpreter(prog)
+        self.auto_interp = auto
+        rng = np.random.default_rng(self.seed)
+        opponent = "blue" if prog.alliance == "red" else "red"
+        policies = {opponent: ScriptedPolicy(opponent, rng)}
+        if self.auto_mode == "auto_only":
+            policies[prog.alliance] = auto
+        else:
+            policies[prog.alliance] = PhasePolicy(
+                auto, ScriptedPolicy(prog.alliance, rng))
+        return MatchRunner(seed=self.seed, visuals=True, field_collision=True,
+                           policies=policies,
+                           auto_only=(self.auto_mode == "auto_only"),
+                           auto_policy=auto, auto_alliance=prog.alliance)
+
+    def _build(self) -> None:
+        self.runner = self._make_runner()
+        old = self.renderer
         self.renderer = mujoco.Renderer(self.runner.world.model,
-                                        height=self.H, width=self.W)
-        self.cam_obj = mujoco.MjvCamera()
-        self.cam_obj.type = mujoco.mjtCamera.mjCAMERA_FREE
-        self.cam = dict(CAMERAS["overview"])
-        self.cam["look"] = list(self.cam["look"])
+                                       height=self.H, width=self.W)
+        if old is not None:
+            try:
+                old.close()
+            except Exception:
+                pass
         self.paused = False
         self.speed = 1.0
         self.camera_mode = "overview"
+        self.cam_obj = mujoco.MjvCamera()
+        self.cam_obj.type = mujoco.mjtCamera.mjCAMERA_FREE
+        self.cam = {k: (list(v) if isinstance(v, list) else v)
+                    for k, v in CAMERAS["overview"].items()}
 
-    # ------------------------------------------------ 重开
+    def load_auto(self, program) -> None:
+        """换一份 AUTO 程序并重新开局。"""
+        self.auto_program = program
+        self._build()
+
+    def clear_auto(self) -> None:
+        self.auto_program = None
+        self.auto_interp = None
+        self._build()
+
     def restart(self, seed: int | None = None) -> None:
         if seed is not None:
             self.seed = int(seed)
         self.runner.close()
-        self.runner = MatchRunner(seed=self.seed, visuals=True,
-                                  field_collision=True)
-        old = self.renderer
-        self.renderer = mujoco.Renderer(self.runner.world.model,
-                                        height=self.H, width=self.W)
-        try:
-            old.close()
-        except Exception:
-            pass
-        self.paused = False
-        self.set_camera(self.camera_mode)
+        self._build()
 
     # ------------------------------------------------ 相机
     def set_camera(self, mode: str) -> None:
@@ -139,6 +177,22 @@ class MatchView:
 
 
 # ---------------------------------------------------------------- Tk
+def _examples_dir() -> Path:
+    """找到仓库里的 examples/auto（安装版可能没有，退回当前目录）。"""
+    for base in Path(__file__).resolve().parents:
+        cand = base / "examples" / "auto"
+        if cand.is_dir():
+            return cand
+    return Path.cwd()
+
+
+def _format_issues(exc: AutoLoadError) -> str:
+    lines = [f"{i.path or '<root>'}: {i.message}" for i in exc.issues[:12]]
+    if len(exc.issues) > 12:
+        lines.append(f"… 还有 {len(exc.issues) - 12} 处")
+    return "\n".join(lines)
+
+
 def _report_startup_error(root, exc: BaseException) -> None:
     import traceback
     from tkinter import messagebox
@@ -157,21 +211,42 @@ def _report_startup_error(root, exc: BaseException) -> None:
         pass
 
 
-def run_match_gui(seed: int = 7) -> int:
+def run_match_gui(seed: int = 7, auto_path: str | None = None,
+                  auto_mode: str = "full") -> int:
     import tkinter as tk
+    from tkinter import filedialog, messagebox
     from PIL import Image, ImageTk
 
     root = tk.Tk()
     root.withdraw()
+
+    program = None
+    if auto_path:
+        try:
+            program = load_auto(auto_path)
+        except AutoLoadError as exc:
+            messagebox.showerror(
+                "AUTO 程序不合法",
+                f"{auto_path}\n\n" + "\n".join(
+                    f"{i.path or '<root>'}: {i.message}" for i in exc.issues[:12]))
+            root.destroy()
+            return 2
+        except BaseException as exc:      # noqa: BLE001
+            _report_startup_error(root, exc)
+            return 1
+
     try:
-        view = MatchView(seed=seed)
+        view = MatchView(seed=seed, auto_program=program, auto_mode=auto_mode)
     except BaseException as exc:          # noqa: BLE001
         _report_startup_error(root, exc)
         return 1
     root.deiconify()
-    root.title("BIOBUZZ 比赛模式 · AI vs AI")
+    title = "BIOBUZZ 比赛模式 · AI vs AI"
+    if program is not None:
+        title += f" · AUTO: {program.name}"
+    root.title(title)
     root.configure(bg=GUI_BG)
-    root.geometry(f"{W}x{H + 150}")
+    root.geometry(f"{W}x{H + 215}")
     root.minsize(560, 400)
     root.grid_rowconfigure(0, weight=1)
     root.grid_columnconfigure(0, weight=1)
@@ -208,9 +283,10 @@ def run_match_gui(seed: int = 7) -> int:
     def restart():
         view.restart()
         btn_pause.config(text="暂停")
-        manual_var.set(False)
-        view.runner.policies["red"] = ScriptedPolicy("red", view.runner.rng)
-        manual["on"] = False
+        if view.auto_program is None:
+            manual_var.set(False)
+            manual["on"] = False
+            view.runner.policies["red"] = ScriptedPolicy("red", view.runner.rng)
 
     def set_speed(s):
         view.speed = s
@@ -246,6 +322,9 @@ def run_match_gui(seed: int = 7) -> int:
     manual_var = tk.BooleanVar(value=False)
 
     def toggle_manual():
+        if view.auto_program is not None:
+            manual_var.set(False)
+            return
         if manual_var.get():
             view.runner.manual = ManualPolicy(("A", "B"))
             view.runner.policies["red"] = view.runner.manual
@@ -255,10 +334,119 @@ def run_match_gui(seed: int = 7) -> int:
             view.runner.policies["red"] = ScriptedPolicy("red", view.runner.rng)
             manual["on"] = False
 
-    tk.Checkbutton(row, text="玩家接管红队", variable=manual_var,
-                   command=toggle_manual, bg=GUI_BG, fg="#9fe3b0",
-                   selectcolor="#222a33", activebackground=GUI_BG,
-                   font=("Microsoft YaHei UI", 10)).pack(side="left", padx=(12, 0))
+    chk_manual = tk.Checkbutton(row, text="玩家接管红队", variable=manual_var,
+                                command=toggle_manual, bg=GUI_BG, fg="#9fe3b0",
+                                selectcolor="#222a33", activebackground=GUI_BG,
+                                font=("Microsoft YaHei UI", 10))
+    chk_manual.pack(side="left", padx=(12, 0))
+
+    # ---- AUTO 程序：载入 / 模式 / 导出
+    auto_row = tk.Frame(panel, bg=GUI_BG)
+    auto_row.grid(row=2, column=0, columnspan=3, sticky="w", pady=(8, 0))
+
+    auto_var = tk.StringVar()
+    auto_detail = tk.StringVar()
+    mode_var = tk.StringVar(value=view.auto_mode)
+
+    def _refresh_auto_labels():
+        prog = view.auto_program
+        if prog is None:
+            auto_var.set("AUTO：未载入（纯 AI 对 AI）")
+            auto_detail.set("")
+            return
+        mode_txt = ("只跑 AUTO 30 s" if view.auto_mode == "auto_only"
+                    else "AUTO 30 s + AI 接管整场")
+        auto_var.set(f"AUTO：{prog.name} · {prog.alliance} 联盟 · {mode_txt}")
+        auto_detail.set(f"文件 {prog.source}    指纹 {prog.fingerprint}    "
+                        f"{prog.total_steps()} 步")
+
+    def _apply_program(prog) -> None:
+        view.auto_mode = "auto_only" if mode_var.get() == "auto_only" else "full"
+        view.load_auto(prog)
+        view.paused = False
+        btn_pause.config(text="暂停")
+        manual_var.set(False)
+        manual["on"] = False
+        view.runner.manual = None
+        chk_manual.config(state="disabled")
+        _refresh_auto_labels()
+
+    def load_auto_file() -> None:
+        path = filedialog.askopenfilename(
+            title="选择 AUTO 程序", initialdir=str(_examples_dir()),
+            filetypes=[("AUTO 程序", "*.json *.yaml *.yml"),
+                       ("所有文件", "*.*")])
+        if not path:
+            return
+        try:
+            prog = load_auto(path)
+        except AutoLoadError as exc:
+            messagebox.showerror("AUTO 程序不合法",
+                                 f"{path}\n\n{_format_issues(exc)}")
+            return
+        except BaseException as exc:      # noqa: BLE001
+            messagebox.showerror("AUTO 程序读取失败",
+                                 f"{path}\n\n{type(exc).__name__}: {exc}")
+            return
+        _apply_program(prog)
+
+    def clear_auto() -> None:
+        view.clear_auto()
+        view.auto_mode = "full"
+        mode_var.set("full")
+        chk_manual.config(state="normal")
+        manual_var.set(False)
+        manual["on"] = False
+        view.runner.manual = None
+        _refresh_auto_labels()
+        root.title("BIOBUZZ 比赛模式 · AI vs AI")
+
+    def change_mode() -> None:
+        if view.auto_program is None:
+            return
+        _apply_program(view.auto_program)
+
+    def export_report() -> None:
+        r = view.runner
+        payload = {
+            "auto": r.auto_result(),
+            "match": r.result(),
+            "program": (view.auto_program.as_dict()
+                        if view.auto_program is not None else None),
+        }
+        path = filedialog.asksaveasfilename(
+            title="导出 AUTO 报告", defaultextension=".json",
+            initialfile="auto_report.json",
+            filetypes=[("JSON", "*.json")])
+        if not path:
+            return
+        try:
+            Path(path).write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2),
+                encoding="utf-8")
+        except OSError as exc:
+            messagebox.showerror("导出失败", f"{path}\n\n{exc}")
+            return
+        messagebox.showinfo("导出完成", f"报告已写入\n{path}")
+
+    mk(auto_row, "载入 AUTO 程序…", load_auto_file, primary=True,
+       width=16).pack(side="left", padx=(0, 3))
+    mk(auto_row, "清除", clear_auto, width=6).pack(side="left", padx=3)
+    for val, txt in (("auto_only", "只跑 AUTO"), ("full", "AUTO + AI")):
+        tk.Radiobutton(auto_row, text=txt, variable=mode_var, value=val,
+                       command=change_mode, bg=GUI_BG, fg="#ffffff",
+                       selectcolor="#222a33", activebackground=GUI_BG,
+                       activeforeground="#ffffff",
+                       font=("Microsoft YaHei UI", 10)).pack(side="left", padx=4)
+    mk(auto_row, "导出报告", export_report, width=9).pack(side="left", padx=(12, 3))
+    tk.Label(auto_row, textvariable=auto_var, bg=GUI_BG, fg="#9fe3b0",
+             font=("Microsoft YaHei UI", 10)).pack(side="left", padx=(12, 0))
+    tk.Label(panel, textvariable=auto_detail, bg=GUI_BG, fg="#6d7883",
+             font=("Consolas", 9)).grid(row=3, column=0, columnspan=3,
+                                        sticky="w", pady=(2, 0))
+    _refresh_auto_labels()
+    if view.auto_program is not None:
+        chk_manual.config(state="disabled")
 
     # ---- 键盘
     def move(dx, dy):
@@ -375,6 +563,11 @@ def run_match_gui(seed: int = 7) -> int:
         score_var.set(f"红 {sc['red']['score']:3d} : {sc['blue']['score']:3d} 蓝")
         extra = (f"TIP {sc['red']['tips']} : {sc['blue']['tips']}    "
                  f"{view.W}×{view.H}  {fps['v']:.0f} fps")
+        if view.auto_program is not None:
+            ar = runner.auto_result()
+            b = ar["breakdown"]
+            extra += (f"    AUTO {ar['auto_points']} 分"
+                      f"（LEAVE {b['leave']} / PARK {b['park']} / TIP {b['tips']}）")
         if runner.finished:
             extra = f"比赛结束  红 {sc['red']['score']} : {sc['blue']['score']} 蓝    " + extra
             if runner.final is not None:

@@ -9,6 +9,24 @@
 
 ## 1. 三分钟上手
 
+### 图形界面（推荐）
+
+```bash
+python run_center.py                 # 控制中心：一个窗口打开全部程序
+```
+
+控制中心左边第四张卡片「AUTO 程序（上传）」：
+
+1. 点「浏览…」选文件，或点「填示例」自动填 `examples/auto/red_2bot.json`；
+2. 点「校验」—— 写错字段会直接打印 `路径: 说明`，**不会启动比赛**；
+3. 点「只跑 AUTO」跑前 30 s，或点「整场」跑 AUTO + AI 完整 158 s；
+4. 也可以点「在比赛窗口打开」，在 3D 窗口里看你的程序跑，并能导出报告。
+
+比赛窗口里同样有「载入 AUTO 程序…」按钮、`只跑 AUTO / AUTO + AI` 单选、
+「导出报告」按钮；载入后窗口标题和底栏会显示程序名、联盟、指纹和实时 AUTO 分。
+
+### 命令行
+
 ```bash
 cd biobuzz-sim
 
@@ -23,6 +41,9 @@ python run_auto.py examples/auto/red_2bot.json --seed 7 --full
 
 # 4) 顺便和内置 AI 的 AUTO 分对比
 python run_auto.py examples/auto/red_2bot.json --seed 7 --auto-only --baseline
+
+# 5) 在 3D 窗口里看
+python run_match.py --auto examples/auto/red_2bot.json --mode auto-only
 ```
 
 上传的程序只控制**一个联盟**，另一个联盟始终由内置 AI 操作。
@@ -224,3 +245,41 @@ FLOWER 要等最后 60 s（G410），GARDEN / CELL 残留是赛末结算。
 | 两车无时间同步 | 各自步进，不能“等队友” |
 | 无 `hold` | AUTO 语言没有“去站位等”的动作 |
 | AUTO 阶段的对手行为 | 固定为内置 `ScriptedPolicy` |
+
+---
+
+## 10. 图形界面（P2）
+
+### 10.1 控制中心 `run_center.py`
+
+一个窗口管全部程序，右边是统一的输出终端：
+
+| 卡片 | 作用 |
+|---|---|
+| HIVE 翻转沙盒 | 打开 `run.py` 的物理沙盒窗口 |
+| AI 比赛 | 打开 `run_match.py`，可指定 seed |
+| 批量跑分 | 填场数 / seed / 进程数，跑 `run_batch.py`，结果写 `logs/batch_*.jsonl` |
+| AUTO 程序（上传） | 浏览 / 填示例 / 校验 / 只跑 AUTO / 整场 / 在比赛窗口打开 |
+| 运行测试 | `pytest -q`（全部）或只跑 AUTO 的纯逻辑用例 |
+| 文档与目录 | 直接打开 `docs/AUTO_PROGRAMS.md`、`docs/MATCH.md`、项目目录、日志目录 |
+
+- 子进程的 stdout/stderr 实时进右侧控制台，带时间戳和来源标签；
+- 「停止全部」一次终止所有子进程；
+- 顶部有环境检查（Python / MuJoCo / NumPy / PyYAML / Pillow），
+  缺依赖时显示红色「缺少：xxx」，控制中心本身仍能打开。
+
+### 10.2 比赛窗口里的 AUTO
+
+`run_match.py` / 控制中心打开的比赛窗口新增一行控制条：
+
+```
+[载入 AUTO 程序…] [清除]  ○只跑 AUTO  ○AUTO + AI  [导出报告]  AUTO: red_2bot_one_tip · red 联盟 · 只跑 AUTO 30 s
+文件 examples/auto/red_2bot.json    指纹 9ac80e578bfd2002    6 步
+```
+
+- 载入即校验；不合法弹窗列出**全部** `路径: 说明`，不启动比赛；
+- 载入后窗口标题变成 `BIOBUZZ 比赛模式 · AI vs AI · AUTO: <name>`；
+- 底栏实时显示 `AUTO 26 分（LEAVE 2 / PARK 0 / TIP 1）`；
+- 「导出报告」保存 `{auto, match, program}` 三段 JSON（与 `run_auto.py --json` 同构）；
+- 载入 AUTO 程序后「玩家接管红队」自动禁用（避免和上传程序抢控制权）；
+- `只跑 AUTO` 模式到 30 s 自动停在换场，不会跑 TELEOP。

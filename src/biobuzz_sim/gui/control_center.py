@@ -1,0 +1,558 @@
+"""BIOBUZZ 控制中心：一个窗口启动项目的全部程序，并共用一块输出终端。
+
+    python run_center.py
+
+左边是各个程序（沙盒 / 比赛 / 批量跑分 / AUTO 程序 / 测试 / 文档），
+右边是统一控制台，子进程的 stdout/stderr 实时回显。
+"""
+from __future__ import annotations
+
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Optional
+
+BG = "#12161b"
+CARD = "#1a2028"
+CARD_HI = "#232c36"
+FG = "#e6edf3"
+MUTED = "#8b959f"
+ACCENT = "#2b9dff"
+OK = "#6ee7a8"
+WARN = "#ffd166"
+ERR = "#ff7b72"
+MONO = ("Consolas", 9)
+UI = ("Microsoft YaHei UI", 10)
+UI_B = ("Microsoft YaHei UI", 11, "bold")
+
+
+# ---------------------------------------------------------------- 路径 / 环境
+def project_root() -> Path:
+    """找到仓库根目录（有 run.py 和 src/biobuzz_sim 的那一层）。"""
+    for base in Path(__file__).resolve().parents:
+        if (base / "run.py").is_file() and (base / "src" / "biobuzz_sim").is_dir():
+            return base
+    for base in Path(__file__).resolve().parents:
+        if (base / "run_match.py").is_file():
+            return base
+    return Path.cwd()
+
+
+def env_report() -> list:
+    """不 import mujoco，只检查能不能 import（缺依赖时控制中心仍要能开）。"""
+    import importlib
+    import platform
+
+    rows = [("Python", platform.python_version(), True)]
+    for mod, label in (("mujoco", "MuJoCo"), ("numpy", "NumPy"),
+                       ("yaml", "PyYAML"), ("PIL", "Pillow")):
+        try:
+            m = importlib.import_module(mod)
+            rows.append((label, str(getattr(m, "__version__", "已安装")), True))
+        except BaseException:             # noqa: BLE001
+            rows.append((label, "缺失", False))
+    return rows
+
+
+# ---------------------------------------------------------------- 进程管理
+class Launcher:
+    """起子进程并把输出塞进队列，由 Tk 主线程取走。"""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.queue: "queue.Queue[tuple]" = queue.Queue()
+        self._jobs: dict = {}
+        self._lock = threading.Lock()
+
+    def running(self) -> int:
+        with self._lock:
+            return len(self._jobs)
+
+    def run(self, title: str, args: list, gui: bool = False) -> Optional[subprocess.Popen]:
+        env = dict(os.environ)
+        env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        cmd = [sys.executable, *args]
+        try:
+            proc = subprocess.Popen(
+                cmd, cwd=str(self.root), env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace", bufsize=1)
+        except OSError as exc:
+            self.queue.put(("err", title, f"启动失败：{exc}"))
+            return None
+        with self._lock:
+            self._jobs[proc.pid] = (title, proc)
+        self.queue.put(("sys", title,
+                        f"已启动（PID {proc.pid}）：{' '.join(args)}"))
+        threading.Thread(target=self._pump, args=(title, proc),
+                         daemon=True).start()
+        return proc
+
+    def _pump(self, title: str, proc: subprocess.Popen) -> None:
+        stream = proc.stdout
+        if stream is not None:
+            try:
+                for line in stream:
+                    self.queue.put(("out", title, line.rstrip("\n")))
+            except BaseException:         # noqa: BLE001
+                pass
+        code = proc.wait()
+        with self._lock:
+            self._jobs.pop(proc.pid, None)
+        tag = "ok" if code == 0 else "err"
+        self.queue.put((tag, title, f"进程结束，退出码 {code}"))
+
+    def stop_all(self) -> int:
+        with self._lock:
+            items = list(self._jobs.values())
+        for _title, proc in items:
+            try:
+                proc.terminate()
+            except BaseException:         # noqa: BLE001
+                pass
+        return len(items)
+
+
+# ---------------------------------------------------------------- 界面
+class ControlCenter:
+    def __init__(self, root):
+        import tkinter as tk
+
+        self.tk = tk
+        self.root = root
+        self.root_path = project_root()
+        self.launcher = Launcher(self.root_path)
+        self.env_rows = env_report()
+        self.auto_file = tk.StringVar(value="")
+        self.seed_var = tk.StringVar(value="7")
+        self.n_var = tk.StringVar(value="8")
+        self.jobs_var = tk.StringVar(value="1")
+        self.status_var = tk.StringVar(value="就绪")
+
+        root.title("BIOBUZZ 控制中心 · 仿真 / 比赛 / AUTO 程序")
+        root.configure(bg=BG)
+        root.geometry("1180x760")
+        root.minsize(900, 560)
+        root.grid_rowconfigure(1, weight=1)
+        root.grid_columnconfigure(0, weight=0)
+        root.grid_columnconfigure(1, weight=1)
+
+        self._build_header()
+        self._build_cards()
+        self._build_console()
+        self._build_footer()
+        self._log("sys", "环境",
+                  " · ".join(f"{label} {value}" for label, value, _ok
+                             in self.env_rows))
+        self._log("sys", "控制中心",
+                  "就绪 · 选择左边的程序启动，输出会显示在这里")
+        self._pump()
+        self._tick()
+
+    # ------------------------------------------------------------ 组件
+    def _mk(self, parent, text, cmd, primary=False, width=10, small=False):
+        tk = self.tk
+        return tk.Button(
+            parent, text=text, command=cmd, width=width,
+            bg=ACCENT if primary else CARD_HI, fg=FG,
+            activebackground="#1f2830", activeforeground=FG,
+            relief="flat", font=(UI[0], 9 if small else 10), cursor="hand2")
+
+    def _build_header(self):
+        tk = self.tk
+        head = tk.Frame(self.root, bg=BG)
+        head.grid(row=0, column=0, columnspan=2, sticky="ew", padx=14, pady=(12, 6))
+
+        tk.Label(head, text="BIOBUZZ 控制中心", bg=BG, fg=FG,
+                 font=("Microsoft YaHei UI", 16, "bold")).pack(side="left")
+        tk.Label(head, text="  FTC 2025-26 HIVE 仿真 · 比赛 · AUTO 程序",
+                 bg=BG, fg=MUTED, font=UI).pack(side="left", padx=(8, 0))
+
+        env = tk.Frame(head, bg=BG)
+        env.pack(side="right")
+        missing = [label for label, _v, ok in self.env_rows if not ok]
+        badge = "环境 OK" if not missing else "缺少：" + " / ".join(missing)
+        dot = tk.Canvas(env, width=10, height=10, bg=BG, highlightthickness=0)
+        dot.create_oval(1, 1, 9, 9, fill=OK if not missing else ERR, width=0)
+        dot.pack(side="left", padx=(0, 6))
+        tk.Label(env, text=badge, bg=BG, fg=OK if not missing else ERR,
+                 font=UI_B).pack(side="left")
+
+    def _card(self, parent, title, desc):
+        tk = self.tk
+        wrap = tk.Frame(parent, bg=CARD, highlightbackground="#2a333d",
+                        highlightthickness=1)
+        wrap.pack(fill="x", pady=(0, 10), padx=(0, 6))
+        tk.Label(wrap, text=title, bg=CARD, fg=FG, font=UI_B,
+                 anchor="w").pack(fill="x", padx=12, pady=(10, 0))
+        tk.Label(wrap, text=desc, bg=CARD, fg=MUTED, font=(UI[0], 9),
+                 anchor="w", justify="left", wraplength=400).pack(
+                     fill="x", padx=12, pady=(2, 8))
+        body = tk.Frame(wrap, bg=CARD)
+        body.pack(fill="x", padx=12, pady=(0, 10))
+        return body
+
+    def _build_cards(self):
+        tk = self.tk
+        from tkinter import ttk
+
+        left = tk.Frame(self.root, bg=BG, width=430)
+        left.grid(row=1, column=0, sticky="nsew", padx=(14, 8), pady=(0, 8))
+        left.grid_propagate(False)
+        left.grid_rowconfigure(0, weight=1)
+        left.grid_columnconfigure(0, weight=1)
+
+        canvas = tk.Canvas(left, bg=BG, highlightthickness=0)
+        bar = ttk.Scrollbar(left, orient="vertical", command=canvas.yview)
+        inner = tk.Frame(canvas, bg=BG)
+        canvas.configure(yscrollcommand=bar.set)
+        canvas.grid(row=0, column=0, sticky="nsew")
+        bar.grid(row=0, column=1, sticky="ns")
+        win = canvas.create_window((0, 0), window=inner, anchor="nw")
+
+        def on_conf(_=None):
+            canvas.configure(scrollregion=canvas.bbox("all"))
+            canvas.itemconfigure(win, width=canvas.winfo_width())
+
+        inner.bind("<Configure>", on_conf)
+        canvas.bind("<Configure>", on_conf)
+
+        def wheel(event):
+            canvas.yview_scroll(int(-event.delta / 120), "units")
+
+        # 只在鼠标进入左侧列表时接管滚轮，免得在控制台里滚不动文本
+        canvas.bind("<Enter>", lambda e: canvas.bind_all("<MouseWheel>", wheel))
+        canvas.bind("<Leave>", lambda e: canvas.unbind_all("<MouseWheel>"))
+        self._canvas = canvas
+
+        self._card_sandbox(inner)
+        self._card_match(inner)
+        self._card_batch(inner)
+        self._card_auto(inner)
+        self._card_tests(inner)
+        self._card_docs(inner)
+
+    # ---- 1. 沙盒
+    def _card_sandbox(self, parent):
+        body = self._card(parent, "HIVE 翻转沙盒",
+                          "纯物理沙盒：投花粉/花蜜、按载荷触发翻转动画、"
+                          "轨道相机、预设数量。")
+        self._mk(body, "打开窗口", self.open_sandbox, primary=True,
+                 width=12).pack(side="left")
+
+    # ---- 2. 比赛
+    def _card_match(self, parent):
+        body = self._card(parent, "AI 比赛（AI vs AI）",
+                          "4 台车打完整 158 s：AUTO 30 s → 换场 8 s → TELEOP 120 s，"
+                          "带记分牌、RP 和相机。")
+        self._mk(body, "打开窗口", self.open_match, primary=True,
+                 width=12).pack(side="left")
+        self.tk.Label(body, text="seed", bg=CARD, fg=MUTED,
+                      font=(UI[0], 9)).pack(side="left", padx=(12, 4))
+        self.tk.Entry(body, textvariable=self.seed_var, width=5, bg=CARD_HI,
+                      fg=FG, insertbackground=FG, relief="flat",
+                      font=MONO).pack(side="left")
+
+    # ---- 3. 批量跑分
+    def _card_batch(self, parent):
+        body = self._card(parent, "批量跑分（headless）",
+                          "不开窗口跑多场，输出 JSONL 并汇总胜率 / 均分 / "
+                          "TIP / RP。单进程约 28 s 一场。")
+        tk = self.tk
+        row = tk.Frame(body, bg=CARD)
+        row.pack(fill="x")
+        for label, var, width in (("场数", self.n_var, 5),
+                                  ("seed", self.seed_var, 5),
+                                  ("进程", self.jobs_var, 4)):
+            tk.Label(row, text=label, bg=CARD, fg=MUTED,
+                     font=(UI[0], 9)).pack(side="left", padx=(0, 4))
+            tk.Entry(row, textvariable=var, width=width, bg=CARD_HI, fg=FG,
+                     insertbackground=FG, relief="flat",
+                     font=MONO).pack(side="left", padx=(0, 10))
+        self._mk(row, "开始", self.run_batch, primary=True,
+                 width=8).pack(side="left")
+
+    # ---- 4. AUTO
+    def _card_auto(self, parent):
+        body = self._card(parent, "AUTO 程序（上传）",
+                          "载入 JSON / YAML 例程：只跑前 30 s，或 AUTO + AI 整场。"
+                          "不支持 Java OpMode。")
+        tk = self.tk
+        pick = tk.Frame(body, bg=CARD)
+        pick.pack(fill="x")
+        tk.Entry(pick, textvariable=self.auto_file, bg=CARD_HI, fg=FG,
+                 insertbackground=FG, relief="flat",
+                 font=MONO).pack(side="left", fill="x", expand=True)
+        self._mk(pick, "浏览…", self.browse_auto, width=7,
+                 small=True).pack(side="left", padx=(6, 0))
+
+        act = tk.Frame(body, bg=CARD)
+        act.pack(fill="x", pady=(6, 0))
+        self._mk(act, "校验", self.validate_auto, width=7).pack(side="left")
+        self._mk(act, "只跑 AUTO", lambda: self.run_auto(False),
+                 primary=True, width=11).pack(side="left", padx=4)
+        self._mk(act, "整场", lambda: self.run_auto(True),
+                 width=7).pack(side="left")
+
+        act2 = tk.Frame(body, bg=CARD)
+        act2.pack(fill="x", pady=(6, 0))
+        self._mk(act2, "在比赛窗口打开", self.open_auto_window,
+                 width=15).pack(side="left")
+        self._mk(act2, "填示例", self.pick_example,
+                 width=7).pack(side="left", padx=6)
+
+    # ---- 5. 测试
+    def _card_tests(self, parent):
+        body = self._card(parent, "运行测试",
+                          "pytest -q：100 个用例，含 AUTO 格式/解释器/端到端，"
+                          "约 2 分钟（只跑纯逻辑的快很多）。")
+        self._mk(body, "全部测试", self.run_tests, primary=True,
+                 width=12).pack(side="left")
+        self._mk(body, "只跑 AUTO", self.run_tests_auto,
+                 width=12).pack(side="left", padx=6)
+
+    # ---- 6. 文档 / 目录
+    def _card_docs(self, parent):
+        tk = self.tk
+        body = self._card(parent, "文档与目录", "打开说明文档或直接跳到目录。")
+        r1 = tk.Frame(body, bg=CARD)
+        r1.pack(fill="x")
+        self._mk(r1, "AUTO 文档", lambda: self.open_path("docs/AUTO_PROGRAMS.md"),
+                 width=11).pack(side="left")
+        self._mk(r1, "比赛模式", lambda: self.open_path("docs/MATCH.md"),
+                 width=9).pack(side="left", padx=6)
+        r2 = tk.Frame(body, bg=CARD)
+        r2.pack(fill="x", pady=(6, 0))
+        self._mk(r2, "项目目录", lambda: self.open_path("."),
+                 width=9).pack(side="left")
+        self._mk(r2, "日志目录", lambda: self.open_path("logs"),
+                 width=9).pack(side="left", padx=6)
+
+    # ---- 控制台
+    def _build_console(self):
+        tk = self.tk
+        from tkinter import ttk
+
+        right = tk.Frame(self.root, bg=BG)
+        right.grid(row=1, column=1, sticky="nsew", padx=(0, 14), pady=(0, 8))
+        right.grid_rowconfigure(1, weight=1)
+        right.grid_columnconfigure(0, weight=1)
+
+        bar = tk.Frame(right, bg=BG)
+        bar.grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        tk.Label(bar, text="控制台输出", bg=BG, fg=FG,
+                 font=UI_B).pack(side="left")
+        self._mk(bar, "停止全部", self.stop_all, width=9,
+                 small=True).pack(side="right", padx=(6, 0))
+        self._mk(bar, "清空", self.clear_console, width=6,
+                 small=True).pack(side="right")
+
+        wrap = tk.Frame(right, bg="#0d1117", highlightbackground="#2a333d",
+                        highlightthickness=1)
+        wrap.grid(row=1, column=0, sticky="nsew")
+        wrap.grid_rowconfigure(0, weight=1)
+        wrap.grid_columnconfigure(0, weight=1)
+
+        self.text = tk.Text(wrap, bg="#0d1117", fg=FG, insertbackground=FG,
+                            relief="flat", font=MONO, wrap="word",
+                            state="disabled", padx=10, pady=8)
+        self.text.grid(row=0, column=0, sticky="nsew")
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=self.text.yview)
+        sb.grid(row=0, column=1, sticky="ns")
+        self.text.configure(yscrollcommand=sb.set)
+        self.text.tag_configure("sys", foreground=ACCENT)
+        self.text.tag_configure("out", foreground=FG)
+        self.text.tag_configure("ok", foreground=OK)
+        self.text.tag_configure("err", foreground=ERR)
+        self.text.tag_configure("warn", foreground=WARN)
+
+    def _build_footer(self):
+        tk = self.tk
+        foot = tk.Frame(self.root, bg=BG)
+        foot.grid(row=2, column=0, columnspan=2, sticky="ew",
+                  padx=14, pady=(0, 10))
+        tk.Label(foot, textvariable=self.status_var, bg=BG, fg=MUTED,
+                 font=MONO, anchor="w").pack(side="left")
+        tk.Label(foot, text=f"根目录 {self.root_path}", bg=BG, fg="#5b656f",
+                 font=MONO).pack(side="right")
+
+    # ------------------------------------------------------------ 动作
+    def _log(self, kind: str, title: str, line: str) -> None:
+        stamp = time.strftime("%H:%M:%S")
+        self.text.configure(state="normal")
+        self.text.insert("end", f"[{stamp}] ", "warn")
+        self.text.insert("end", f"{title} │ ", "warn")
+        self.text.insert("end", line + "\n", kind)
+        self.text.see("end")
+        self.text.configure(state="disabled")
+
+    def _in(self, var, default):
+        try:
+            return int(str(var.get()).strip() or default)
+        except ValueError:
+            return default
+
+    def open_sandbox(self):
+        self.launcher.run("HIVE 沙盒", ["run.py"], gui=True)
+
+    def open_match(self):
+        self.launcher.run("比赛", ["run_match.py", "--seed",
+                                   str(self._in(self.seed_var, 7))], gui=True)
+
+    def run_batch(self):
+        n = max(1, self._in(self.n_var, 8))
+        seed = self._in(self.seed_var, 0)
+        jobs = max(1, self._in(self.jobs_var, 1))
+        out = f"logs/batch_{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+        self.launcher.run("批量跑分", [
+            "run_batch.py", "--n", str(n), "--seed", str(seed),
+            "--jobs", str(jobs), "--out", out])
+
+    def browse_auto(self):
+        from tkinter import filedialog
+        path = filedialog.askopenfilename(
+            title="选择 AUTO 程序", initialdir=str(self.auto_dir()),
+            filetypes=[("AUTO 程序", "*.json *.yaml *.yml"), ("所有文件", "*.*")])
+        if path:
+            self.auto_file.set(path)
+
+    def auto_dir(self) -> Path:
+        cand = self.root_path / "examples" / "auto"
+        return cand if cand.is_dir() else self.root_path
+
+    def pick_example(self):
+        files = sorted(self.auto_dir().glob("*.json")) + \
+            sorted(self.auto_dir().glob("*.yaml"))
+        if not files:
+            self._log("warn", "AUTO", "没有找到示例文件（examples/auto/*.json）")
+            return
+        preferred = [f for f in files if f.name.startswith("red_")]
+        self.auto_file.set(str((preferred or files)[0]))
+        self._log("sys", "AUTO", f"已填入示例：{(preferred or files)[0].name}")
+
+    def _auto_args(self) -> Optional[list]:
+        path = self.auto_file.get().strip()
+        if not path:
+            self._log("warn", "AUTO", "先选一个 JSON / YAML 文件（或点「浏览…」）")
+            return None
+        full = Path(path)
+        if not full.is_absolute():
+            full = self.root_path / full
+        if not full.is_file():
+            self._log("err", "AUTO", f"文件不存在：{full}")
+            return None
+        try:
+            rel = full.relative_to(self.root_path)
+            return [str(rel).replace("\\", "/")]
+        except ValueError:
+            return [str(full)]
+
+    def validate_auto(self):
+        args = self._auto_args()
+        if args is None:
+            return
+        self.launcher.run("AUTO 校验", ["run_auto.py", *args, "--validate"])
+
+    def run_auto(self, full: bool):
+        args = self._auto_args()
+        if args is None:
+            return
+        seed = str(self._in(self.seed_var, 7))
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        out = f"logs/auto_{stamp}.json"
+        cmd = ["run_auto.py", *args, "--seed", seed, "--json", out]
+        if full:
+            cmd.append("--full")
+        else:
+            cmd.append("--auto-only")
+        self.launcher.run("AUTO", cmd)
+
+    def open_auto_window(self):
+        args = self._auto_args()
+        if args is None:
+            return
+        mode = "full"
+        self.launcher.run("AUTO 窗口", [
+            "run_match.py", "--auto", *args, "--mode", mode,
+            "--seed", str(self._in(self.seed_var, 7))], gui=True)
+
+    def run_tests(self):
+        self.launcher.run("pytest", ["-m", "pytest", "-q"])
+
+    def run_tests_auto(self):
+        self.launcher.run("pytest", [
+            "-m", "pytest", "-q", "tests/test_auto_schema.py",
+            "tests/test_auto_interpreter.py"])
+
+    def open_path(self, rel: str):
+        target = self.root_path / rel
+        if not target.exists():
+            self._log("err", "打开", f"不存在：{target}")
+            return
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(str(target))          # noqa: S606
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(target)])
+            else:
+                subprocess.Popen(["xdg-open", str(target)])
+            self._log("sys", "打开", str(target))
+        except BaseException as exc:               # noqa: BLE001
+            self._log("err", "打开", f"{type(exc).__name__}: {exc}")
+
+    def clear_console(self):
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        self.text.configure(state="disabled")
+
+    def stop_all(self):
+        n = self.launcher.stop_all()
+        self._log("warn", "控制", f"已请求停止 {n} 个进程")
+
+    # ------------------------------------------------------------ 循环
+    def _pump(self):
+        try:
+            while True:
+                kind, title, line = self.launcher.queue.get_nowait()
+                if kind == "exit":
+                    self._log("ok" if "退出码 0" in line else "err", title, line)
+                else:
+                    self._log(kind, title, line)
+        except queue.Empty:
+            pass
+        self.root.after(80, self._pump)
+
+    def _tick(self):
+        n = self.launcher.running()
+        self.status_var.set(
+            f"运行中 {n} 个进程" if n else "就绪 · 选择左边的程序启动")
+        self.root.after(500, self._tick)
+
+
+def run_center_gui() -> int:
+    import tkinter as tk
+
+    root = tk.Tk()
+    try:
+        ControlCenter(root)
+    except BaseException as exc:          # noqa: BLE001
+        import traceback
+        from tkinter import messagebox
+        traceback.print_exc()
+        try:
+            messagebox.showerror("控制中心启动失败",
+                                 f"{type(exc).__name__}: {exc}")
+        except BaseException:             # noqa: BLE001
+            print(exc)
+        return 1
+    root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_center_gui())
