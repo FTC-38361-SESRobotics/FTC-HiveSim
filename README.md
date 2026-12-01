@@ -62,7 +62,8 @@ python run_batch.py --n 20 --seed 0 --out logs/matches.jsonl
 ```
 
 实现细节、实测数据和设计取舍见 [docs/MATCH.md](docs/MATCH.md)；
-策略评估口径与 v0.2.0 基线见 [docs/EVAL.md](docs/EVAL.md)。
+策略评估口径与 v0.2.0 基线见 [docs/EVAL.md](docs/EVAL.md)；
+参数搜索与留出验收见 [docs/SEARCH.md](docs/SEARCH.md)。
 
 ## 控制中心（一个窗口开全部程序）
 
@@ -80,6 +81,7 @@ python run_center.py
 | AI 比赛 | 打开 `run_match.py`（可指定 seed） |
 | 批量跑分 | 场数 / seed / 进程数 → `run_batch.py` |
 | 评估器（固定种子） | 8 场 / 32 场 / 对比基线 → `run_eval.py`，出 95% 置信区间 |
+| 参数搜索（P3） | 随机 + 爬山调参，留出种子验收 → `run_search.py` |
 | AUTO 程序（上传） | 浏览 / 校验 / 只跑 AUTO / 整场 / 在比赛窗口打开 |
 | 运行测试 | `pytest -q` |
 | 文档与目录 | 打开文档或直接跳目录 |

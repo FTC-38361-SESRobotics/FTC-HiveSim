@@ -235,6 +235,7 @@ class ControlCenter:
         self._card_match(inner)
         self._card_batch(inner)
         self._card_eval(inner)
+        self._card_search(inner)
         self._card_auto(inner)
         self._card_tests(inner)
         self._card_docs(inner)
@@ -306,7 +307,20 @@ class ControlCenter:
         self._mk(row2, "对比基线", self.compare_eval,
                  width=10).pack(side="left", padx=6)
 
-    # ---- 5. AUTO
+    # ---- 5. 参数搜索
+    def _card_search(self, parent):
+        tk = self.tk
+        body = self._card(parent, "参数搜索（P3）",
+                          "随机采样 + 局部爬山，单边替换头对头。只用训练种子调参，"
+                          "留出种子验收。每次评估约 1 分钟起。")
+        row = tk.Frame(body, bg=CARD)
+        row.pack(fill="x")
+        self._mk(row, "开始搜索", lambda: self.run_search(False), primary=True,
+                 width=10).pack(side="left")
+        self._mk(row, "搜索 + 留出验证", lambda: self.run_search(True),
+                 width=17).pack(side="left", padx=6)
+
+    # ---- 6. AUTO
     def _card_auto(self, parent):
         body = self._card(parent, "AUTO 程序（上传）",
                           "载入 JSON / YAML 例程：只跑前 30 s，或 AUTO + AI 整场。"
@@ -550,6 +564,20 @@ class ControlCenter:
         self.launcher.run("pytest", [
             "-m", "pytest", "-q", "tests/test_auto_schema.py",
             "tests/test_auto_interpreter.py"])
+
+    def run_search(self, holdout: bool):
+        side = self.eval_side.get()
+        if side not in ("red", "blue"):
+            side = "red"          # 搜索必须选一边做单边替换
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        cmd = ["run_search.py", "--candidates", "6", "--seeds", "6",
+               "--jobs", str(max(1, self._in(self.jobs_var, 4))),
+               "--seed", str(self._in(self.seed_var, 0)),
+               "--max-evals", "8", "--side", side,
+               "--out", f"logs/search_{stamp}.json"]
+        if holdout:
+            cmd += ["--holdout-seeds", "16", "--holdout-start", "32"]
+        self.launcher.run("参数搜索", cmd)
 
     def open_path(self, rel: str):
         target = self.root_path / rel

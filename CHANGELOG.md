@@ -61,9 +61,23 @@
   以及 `cand_better/worse/same`。
 - 已验证：默认配置（`both`）在 seed 0–7 上与 v0.2.0 记录**逐场一致**。
 
+### 参数搜索（P3）
+- **`run_search.py`**（`match/search.py`）：随机采样 + 局部爬山，
+  评估一律走单边替换头对头。三层漏斗：随机 → 爬山 → 留出种子验收。
+- 目标函数 `0.1·分差 + 1.0·RP − 1.0·犯规 − 0.1·卡死`（RP 权重最高，
+  因为排名只给 RP）。
+- 搜索空间 6 维（`farm_timeout_s` / `force_attack_remaining_s` /
+  `park_remaining_s` / `garden_remaining_s` / `garden_max_total` /
+  `flower_reach_m`），带全局评估预算 `--max-evals`，不会无限爬山。
+- `--from-result`：跳过搜索，直接用上次结果做留出验证（Windows 的进程池
+  必须从真实脚本文件启动，不能用 stdin）。
+- 控制中心新增「参数搜索（P3）」卡片：开始搜索 / 搜索 + 留出验证。
+- `docs/SEARCH.md`：目标函数、搜索空间、预算与首次实测结论。
+
 ### 测试
-- `pytest -q` → **149 passed**（原 38 + AUTO 62 + 控制中心 7 + P0/单边替换 42）。
-  AUTO 格式/解释器、参数表、统计函数的用例都是纯逻辑，1 s 内跑完；
+- `pytest -q` → **162 passed**（原 38 + AUTO 62 + 控制中心 7 +
+  P0/单边替换 42 + 参数搜索 13）。
+  AUTO 格式/解释器、参数表、统计、搜索采样的用例都是纯逻辑，1 s 内跑完；
   端到端只跑 2 次仿真。
 
 ## v0.2.0 — 2026-11-29

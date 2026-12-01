@@ -225,6 +225,9 @@ def summarize(rows: List[dict], wall_s: Optional[float] = None) -> dict:
         "candidate_win_rate": round(cand_wins / n, 3),
         "candidate_score_mean": round(mean([_cand_metrics(r)[0] for r in rows]), 2),
         "opponent_score_mean": round(mean([_cand_metrics(r)[1] for r in rows]), 2),
+        "candidate_rp_mean": round(mean([
+            r["cand"]["rp"] if r.get("cand")
+            else r[cand_side]["rp"] for r in rows]), 3),
         "cand_score_diff": paired_ci(diffs),
         "red_mean": round(mean([r["red"]["score"] for r in rows]), 2),
         "blue_mean": round(mean([r["blue"]["score"] for r in rows]), 2),
