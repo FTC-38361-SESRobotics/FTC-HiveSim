@@ -1,5 +1,34 @@
 # Changelog
 
+## 未发布 — AUTO 程序（2026-12-01）
+
+### 新增
+- **用户上传 AUTO 程序**（`biobuzz.auto/1`，JSON / YAML）：声明式动作 +
+  结束条件 + 超时，加载期全量校验，未知字段直接报错。
+  - `src/biobuzz_sim/auto/`：`spec` / `schema` / `loader` / `interpreter` / `errors` / `cli`。
+  - `run_auto.py`：`--validate` / `--auto-only` / `--full` / `--json` / `--baseline`。
+  - `examples/auto/red_2bot.json`、`examples/auto/blue_2bot.json`。
+  - `docs/AUTO_PROGRAMS.md`：用户文档（含实测出来的坑）。
+- `MatchRunner`：`auto_only=True`（跑到 AUTO 结束就结算并停）、`auto_result()`
+  （AUTO 分 / breakdown / 事件 / 步骤状态 / 错误）。
+- `PhasePolicy`：前 30 s 用上传程序，换场 + TELEOP 交回 AI，不改 `Policy` 协议。
+
+### 关键行为
+- **G408 安全默认**：AUTO 程序在任何 `kind` 下都不会认领对手的 NECTAR。
+- **站位按步锁定**：HIVE 翻转后 `up_cell` 换边、站位跳到对面，正在进行
+  `shoot_hive` 的机器人不会被拽走（实测修复前第二台车会因此超时）。
+- 条件在步开始时已成立则该步立即完成（不执行动作）。
+
+### 实测
+- 红队两车示例：AUTO 26 分（LEAVE 6 + TIP 20，1 次翻转），与内置 AI 基线持平。
+- `auto_only` 单场约 13 s（含建场），整场约 28 s。
+- 同联盟两车共用 0.62 s 出手间隔，打空 4 球约需 5–10 s，
+  所以 `shoot_hive` 的 `timeout` 要给 12–15 s。
+
+### 测试
+- `pytest -q` → **100 passed**（原 38 + AUTO 62）。
+  AUTO 格式/解释器用例是纯逻辑（1 s 内跑完），端到端只跑 2 次仿真。
+
 ## v0.2.0 — 2026-11-29
 
 ### 新增

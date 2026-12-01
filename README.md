@@ -63,6 +63,21 @@ python run_batch.py --n 20 --seed 0 --out logs/matches.jsonl
 
 实现细节、实测数据和设计取舍见 [docs/MATCH.md](docs/MATCH.md)。
 
+## 上传你自己的 AUTO 程序
+
+写一份 JSON / YAML 例程，让前 30 s 按你的剧本跑，后 130 s 交回 AI：
+
+```bash
+python run_auto.py examples/auto/red_2bot.json --validate          # 只校验
+python run_auto.py examples/auto/red_2bot.json --seed 7 --auto-only --json out.json
+python run_auto.py examples/auto/red_2bot.json --seed 7 --full     # 整场
+```
+
+- 格式是声明式步骤（`drive_to` / `collect` / `shoot_hive` / `park` / `wait` / `stop`）
+  + 结束条件 + 超时，加载时全量校验，写错字段会告诉你具体路径。
+- **不能**直接运行 FTC 的 Java OpMode / Blocks —— 只解释 JSON/YAML。
+- 详细规格、实测出来的坑和报告字段：见 [docs/AUTO_PROGRAMS.md](docs/AUTO_PROGRAMS.md)。
+
 ## 历史版本
 
 ### v0.2.0

@@ -166,3 +166,21 @@ class ManualPolicy:
 
     def act(self, obs: Observation) -> Dict[str, Action]:
         return dict(self.intents)
+
+
+class PhasePolicy:
+    """分阶段策略：AUTO 用上传的例程，换场与 TELEOP 交回 AI。
+
+    不改 `Policy` 协议 —— 只是按 `obs.phase` 转发 `act()`。
+    """
+
+    def __init__(self, auto: Policy, ai: Policy):
+        self.auto = auto
+        self.ai = ai
+        self.alliance = getattr(auto, "alliance",
+                                getattr(ai, "alliance", None))
+
+    def act(self, obs: Observation) -> Dict[str, Action]:
+        if obs.phase == "AUTO":
+            return self.auto.act(obs)
+        return self.ai.act(obs)

@@ -26,9 +26,18 @@ class MatchRunner:
     def __init__(self, seed: int = 7, visuals: bool = True,
                  field_collision: bool = True,
                  human_alliance: Optional[str] = None,
-                 policies: Optional[Dict[str, Policy]] = None):
+                 policies: Optional[Dict[str, Policy]] = None,
+                 auto_only: bool = False,
+                 auto_policy: Optional[object] = None,
+                 auto_alliance: Optional[str] = None):
         self.seed = int(seed)
         self.rng = np.random.default_rng(self.seed)
+        # auto_only：跑到 AUTO 结束（30 s）就结算并停，不跑换场/ TELEOP
+        self.auto_only = bool(auto_only)
+        # 上传的 AUTO 解释器（用于 auto_result() 的步骤/错误报告）
+        self.auto_policy = auto_policy
+        self.auto_alliance = auto_alliance
+        self.mode = "auto_only" if self.auto_only else "full"
         self.world = MjMatch(seed=self.seed, visuals=visuals,
                              field_collision=field_collision,
                              with_robots=True)
@@ -89,6 +98,9 @@ class MatchRunner:
         self._check_tips()
         if not self._auto_scored and self.clock.t >= rules.AUTO_S:
             self._score_auto()
+            if self.auto_only and not self.finished:
+                self._finish_auto()
+                return
         if self.clock.finished and not self.finished:
             self._finish()
 
@@ -157,6 +169,13 @@ class MatchRunner:
                 self.score.add_leave(rob.alliance, self.clock.t)
             if rules.robot_park(xy, rob.alliance):
                 self.score.add_park(rob.alliance, self.clock.t, "AUTO")
+
+    def _finish_auto(self) -> None:
+        """AUTO-only 模式：30 s 结算完就停，不跑换场 / TELEOP。"""
+        self.finished = True
+        self.world.controller = None
+        self.world.data.xfrc_applied[:] = 0.0
+        self.final = self.result()
 
     def _finish(self) -> None:
         self.finished = True
@@ -271,6 +290,57 @@ class MatchRunner:
         )
 
     # -----------------------------------------------------------------
+    # -----------------------------------------------------------------
+    def auto_result(self) -> dict:
+        """AUTO 阶段报告：只统计 AUTO 阶段能得分的项（LEAVE / PARK / TIP）。
+
+        FLOWER / GARDEN / CELL 残留是 TELEOP 或赛末结算，AUTO 模式下不计。
+        """
+        alliance = (self.auto_alliance
+                    or getattr(self.auto_policy, "alliance", None) or "red")
+        auto_events = [e.as_dict() for e in self.score.events if e.phase == "AUTO"]
+        mine = [e for e in auto_events if e["alliance"] == alliance]
+        leave = sum(1 for e in mine if e["kind"] == "leave")
+        park = sum(1 for e in mine if e["kind"] == "park")
+        tips = sum(1 for e in mine if e["kind"] == "tip")
+        tip_points = sum(e["points"] for e in mine if e["kind"] == "tip")
+        leave_points = sum(e["points"] for e in mine if e["kind"] == "leave")
+        park_points = sum(e["points"] for e in mine if e["kind"] == "park")
+
+        errors: list = []
+        snapshot = None
+        if self.auto_policy is not None and hasattr(self.auto_policy, "snapshot"):
+            snapshot = self.auto_policy.snapshot()
+            for key, info in snapshot.get("robots", {}).items():
+                if info.get("error"):
+                    errors.append({"robot": key, "message": info["error"]})
+
+        return {
+            "ok": not errors,
+            "file": getattr(getattr(self.auto_policy, "program", None),
+                            "source", ""),
+            "program": getattr(getattr(self.auto_policy, "program", None),
+                               "name", ""),
+            "fingerprint": (snapshot or {}).get("fingerprint", ""),
+            "seed": self.seed,
+            "alliance": alliance,
+            "mode": "auto_only" if self.auto_only else "full",
+            "auto_time_s": round(float(self.clock.t), 2),
+            "auto_points": leave_points + park_points + tip_points,
+            "breakdown": {
+                "leave": leave,
+                "leave_points": leave_points,
+                "park": park,
+                "park_points": park_points,
+                "tips": tips,
+                "tip_points": tip_points,
+            },
+            "events": auto_events,
+            "errors": errors,
+            "steps": (snapshot or {}).get("robots", {}),
+            "program_events": (snapshot or {}).get("events", []),
+        }
+
     def result(self) -> dict:
         s = self.score.summary()
         red, blue = s["red"], s["blue"]
@@ -286,6 +356,7 @@ class MatchRunner:
                                           winner == "blue", winner == "tie")
         return {
             "seed": self.seed,
+            "mode": self.mode,
             "phase": self.clock.phase,
             "time": round(float(self.world.time), 3),
             "red": red,

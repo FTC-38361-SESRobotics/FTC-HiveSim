@@ -1,0 +1,23 @@
+{
+  "schema": "biobuzz.auto/1",
+  "name": "blue_2bot_one_tip",
+  "description": "蓝队版（C/D 两台车）。用来验证 alliance 切换和机器人键校验：红队文件写 C/D 会报错，蓝队文件写 A/B 也会报错。",
+  "alliance": "blue",
+  "on_timeout": "next",
+  "robots": {
+    "C": {
+      "steps": [
+        {"do": "shoot_hive", "until": "carried==0", "timeout": 15},
+        {"do": "collect", "kind": "pollen", "until": "carried>=4", "timeout": 12},
+        {"do": "shoot_hive", "until": "carried==0", "timeout": 15}
+      ]
+    },
+    "D": {
+      "steps": [
+        {"do": "shoot_hive", "until": "carried==0", "timeout": 15},
+        {"do": "collect", "kind": "pollen", "until": "carried>=4", "timeout": 12},
+        {"do": "shoot_hive", "until": "carried==0", "timeout": 15}
+      ]
+    }
+  }
+}

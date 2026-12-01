@@ -7,9 +7,9 @@
 from .actions import Action
 from .clock import MatchClock
 from .observation import Observation
-from .policies import ManualPolicy, ScriptedPolicy
+from .policies import ManualPolicy, PhasePolicy, ScriptedPolicy
 from .runner import MatchRunner
 from .scoring import Scoreboard
 
 __all__ = ["Action", "MatchClock", "MatchRunner", "Observation",
-           "Scoreboard", "ScriptedPolicy", "ManualPolicy"]
+           "Scoreboard", "ScriptedPolicy", "ManualPolicy", "PhasePolicy"]

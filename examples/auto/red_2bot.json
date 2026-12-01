@@ -1,0 +1,26 @@
+{
+  "schema": "biobuzz.auto/1",
+  "name": "red_2bot_one_tip",
+  "description": "红队两车：先打空预装 4 个花粉，各再捡 4 个补满，双车齐射 8 个 = 199.2 g 触发 HIVE TIP。timeout 按实测给（两车共用 0.62 s 出手间隔，打空 4 球约需 10 s）。",
+  "alliance": "red",
+  "on_timeout": "next",
+  "robots": {
+    "A": {
+      "steps": [
+        {"do": "shoot_hive", "until": "carried==0", "timeout": 15,
+         "note": "打空预装的 4 个花粉（只 99.6 g，不会触发翻转）"},
+        {"do": "collect", "kind": "pollen", "until": "carried>=4", "timeout": 12,
+         "note": "再捡 4 个，凑满 8 个花粉"},
+        {"do": "shoot_hive", "until": "carried==0", "timeout": 15,
+         "note": "双车都装满 → 8 个 199.2 g 翻转"}
+      ]
+    },
+    "B": {
+      "steps": [
+        {"do": "shoot_hive", "until": "carried==0", "timeout": 15},
+        {"do": "collect", "kind": "pollen", "until": "carried>=4", "timeout": 12},
+        {"do": "shoot_hive", "until": "carried==0", "timeout": 15}
+      ]
+    }
+  }
+}
