@@ -122,6 +122,14 @@
   **`baseline_v020` 及在此之前的搜索/对手数据全部作废**。
 - 游走点 `roam_blue` 经实测**保持原值**（镜像后蓝方 −8 分），已在 `params.py` 注明。
 
+### 可视化更新（最新版界面）
+- **比赛窗口加「对手」下拉框**：随手切 `scripted_v020` / `counter_blocker` /
+  `counter_poacher` / `counter_mix` / `counter_utility`，换对手自动重开一局；
+  底栏实时显示对手状态（封站位 / 抢球 / 效用改写次数、我方威胁等级）。
+- `run_match.py --opponent <name>`。
+- 用它修好的 HIVE 几何重拍了 `docs/images/match.png`（两侧 HIVE 现在明显镜像对称）
+  与 `docs/images/control_center.png`。
+
 ### 测试
 - `pytest -q` → **206 passed**（原 38 + AUTO 62 + 控制中心 7 +
   P0/单边替换 42 + 参数搜索 13 + 反应式对手 25 + 效用模型 19）。

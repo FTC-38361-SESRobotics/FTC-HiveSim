@@ -23,12 +23,16 @@ import numpy as np
 try:
     from biobuzz_sim.auto import AutoInterpreter, AutoLoadError, load_auto
     from biobuzz_sim.match import MatchRunner
+    from biobuzz_sim.match.eval import build_policies
+    from biobuzz_sim.match.opponents import opponent_names
     from biobuzz_sim.match.actions import Action
     from biobuzz_sim.match.policies import ManualPolicy, PhasePolicy, ScriptedPolicy
 except ImportError:                      # 直接跑脚本时把 src/ 加进 sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
     from biobuzz_sim.auto import AutoInterpreter, AutoLoadError, load_auto
     from biobuzz_sim.match import MatchRunner
+    from biobuzz_sim.match.eval import build_policies
+    from biobuzz_sim.match.opponents import opponent_names
     from biobuzz_sim.match.actions import Action
     from biobuzz_sim.match.policies import ManualPolicy, PhasePolicy, ScriptedPolicy
 
@@ -53,8 +57,10 @@ class MatchView:
     """渲染 + 相机（与 Tk 解耦，便于以后换成别的壳）。"""
 
     def __init__(self, seed: int = 7, width: int = W, height: int = H,
-                 auto_program=None, auto_mode: str = "full"):
+                 auto_program=None, auto_mode: str = "full",
+                 opponent: str = "scripted_v020"):
         self.seed = int(seed)
+        self.opponent = opponent
         self.W, self.H = int(width), int(height)
         # 用户上传的 AUTO 程序（None = 纯 AI 对 AI）
         self.auto_program = auto_program
@@ -65,24 +71,37 @@ class MatchView:
 
     # ------------------------------------------------ 构建 / 重开
     def _make_runner(self) -> MatchRunner:
+        """我方（红，或 AUTO 程序的联盟）用脚本策略 / 上传程序，另一方用所选对手。"""
         prog = self.auto_program
-        if prog is None:
-            return MatchRunner(seed=self.seed, visuals=True,
-                               field_collision=True)
-        auto = AutoInterpreter(prog)
-        self.auto_interp = auto
-        rng = np.random.default_rng(self.seed)
-        opponent = "blue" if prog.alliance == "red" else "red"
-        policies = {opponent: ScriptedPolicy(opponent, rng)}
-        if self.auto_mode == "auto_only":
-            policies[prog.alliance] = auto
+        cand_side = prog.alliance if prog is not None else "red"
+        policies = build_policies(self.seed, None, cand_side, self.opponent)
+
+        auto = None
+        if prog is not None:
+            auto = AutoInterpreter(prog)
+            self.auto_interp = auto
+            base = policies[prog.alliance]
+            if self.auto_mode == "auto_only":
+                policies[prog.alliance] = auto
+            else:
+                policies[prog.alliance] = PhasePolicy(auto, base)
+
+        return MatchRunner(
+            seed=self.seed, visuals=True, field_collision=True,
+            policies=policies,
+            auto_only=(prog is not None and self.auto_mode == "auto_only"),
+            auto_policy=auto,
+            auto_alliance=(prog.alliance if prog is not None else None),
+        )
+
+    def opponent_snapshot(self):
+        """对手策略的状态（CounterPolicy / UtilityOpponent 才有）。"""
+        if self.auto_program is not None:
+            opp_key = "blue" if self.auto_program.alliance == "red" else "red"
         else:
-            policies[prog.alliance] = PhasePolicy(
-                auto, ScriptedPolicy(prog.alliance, rng))
-        return MatchRunner(seed=self.seed, visuals=True, field_collision=True,
-                           policies=policies,
-                           auto_only=(self.auto_mode == "auto_only"),
-                           auto_policy=auto, auto_alliance=prog.alliance)
+            opp_key = "blue"
+        pol = self.runner.policies.get(opp_key)
+        return pol.snapshot() if hasattr(pol, "snapshot") else None
 
     def _build(self) -> None:
         self.runner = self._make_runner()
@@ -212,7 +231,8 @@ def _report_startup_error(root, exc: BaseException) -> None:
 
 
 def run_match_gui(seed: int = 7, auto_path: str | None = None,
-                  auto_mode: str = "full") -> int:
+                  auto_mode: str = "full",
+                  opponent: str = "scripted_v020") -> int:
     import tkinter as tk
     from tkinter import filedialog, messagebox
     from PIL import Image, ImageTk
@@ -236,7 +256,8 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
             return 1
 
     try:
-        view = MatchView(seed=seed, auto_program=program, auto_mode=auto_mode)
+        view = MatchView(seed=seed, auto_program=program, auto_mode=auto_mode,
+                         opponent=opponent)
     except BaseException as exc:          # noqa: BLE001
         _report_startup_error(root, exc)
         return 1
@@ -246,7 +267,7 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
         title += f" · AUTO: {program.name}"
     root.title(title)
     root.configure(bg=GUI_BG)
-    root.geometry(f"{W}x{H + 215}")
+    root.geometry(f"{W}x{H + 250}")
     root.minsize(560, 400)
     root.grid_rowconfigure(0, weight=1)
     root.grid_columnconfigure(0, weight=1)
@@ -444,6 +465,37 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
     tk.Label(panel, textvariable=auto_detail, bg=GUI_BG, fg="#6d7883",
              font=("Consolas", 9)).grid(row=3, column=0, columnspan=3,
                                         sticky="w", pady=(2, 0))
+
+    # ---- 对手策略（M1/M2）：换一个会反应的对手
+    opp_row = tk.Frame(panel, bg=GUI_BG)
+    opp_row.grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
+    tk.Label(opp_row, text="对手", bg=GUI_BG, fg="#8b959f",
+             font=("Microsoft YaHei UI", 10)).pack(side="left", padx=(0, 6))
+    opp_var = tk.StringVar(value=view.opponent)
+    opp_menu = tk.OptionMenu(opp_row, opp_var, *opponent_names())
+    opp_menu.configure(bg=BTN_BG, fg="#ffffff", activebackground="#1f2830",
+                       activeforeground="#ffffff", relief="flat",
+                       highlightthickness=0, font=("Microsoft YaHei UI", 10),
+                       width=18)
+    opp_menu["menu"].configure(bg=BTN_BG, fg="#ffffff",
+                               font=("Microsoft YaHei UI", 10))
+    opp_menu.pack(side="left")
+
+    opp_info = tk.StringVar(value="")
+
+    def change_opponent(*_):
+        view.opponent = opp_var.get()
+        view.restart()
+        btn_pause.config(text="暂停")
+        manual_var.set(False)
+        manual["on"] = False
+        view.runner.manual = None
+        _refresh_auto_labels()
+
+    opp_var.trace_add("write", change_opponent)
+    tk.Label(opp_row, textvariable=opp_info, bg=GUI_BG, fg="#9fe3b0",
+             font=("Consolas", 9)).pack(side="left", padx=(12, 0))
+
     _refresh_auto_labels()
     if view.auto_program is not None:
         chk_manual.config(state="disabled")
@@ -553,6 +605,21 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
         if now - fps["t"] >= 0.5:
             fps["v"] = fps["n"] / (now - fps["t"])
             fps["t"], fps["n"] = now, 0
+            snap = view.opponent_snapshot()
+            if snap:
+                bits = []
+                if "blocks" in snap:
+                    bits.append(f"封站位 {snap['blocks']}")
+                if "poaches" in snap:
+                    bits.append(f"抢球 {snap['poaches']}")
+                if "utility_swaps" in snap:
+                    bits.append(f"改写 {snap['utility_swaps']}")
+                th = snap.get("threat")
+                if th:
+                    bits.append(f"我方 L{th['level']} · 差 {th['balls_to_tip']} 球")
+                opp_info.set("   ".join(bits))
+            else:
+                opp_info.set("")
 
         runner = view.runner
         clock = runner.clock

@@ -23,10 +23,14 @@ def main(argv=None) -> int:
                     help="载入 AUTO 程序（.json / .yaml）")
     ap.add_argument("--mode", choices=["auto-only", "full"], default="full",
                     help="auto-only = 只跑前 30 s；full = AUTO + AI 整场")
+    ap.add_argument("--opponent", default="scripted_v020",
+                    help="对手策略：scripted_v020 / counter_blocker / "
+                         "counter_poacher / counter_mix / counter_utility")
     args = ap.parse_args(argv)
     return run_match_gui(
         seed=args.seed, auto_path=args.auto,
-        auto_mode="auto_only" if args.mode == "auto-only" else "full")
+        auto_mode="auto_only" if args.mode == "auto-only" else "full",
+        opponent=args.opponent)
 
 
 if __name__ == "__main__":

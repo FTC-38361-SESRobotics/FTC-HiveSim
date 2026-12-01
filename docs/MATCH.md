@@ -11,12 +11,24 @@
 # 可视化：AI 对 AI，可 2×/4× 加速
 python run_match.py
 
+# 可视化 + 上传的 AUTO 程序 + 反应式对手
+python run_match.py --auto examples/auto/red_2bot.json --mode full \
+                    --opponent counter_blocker
+
+# 控制中心（一个窗口开全部程序）
+python run_center.py
+
 # 无窗口批量（每场一行 JSONL）
 python run_batch.py --n 20 --seed 0 --out logs/matches.jsonl
 
 # 只跑前 60 秒（调试用）
 python run_batch.py --n 10 --seconds 60
 ```
+
+窗口底部的「对手」下拉框可以在 `scripted_v020` / `counter_blocker` /
+`counter_poacher` / `counter_mix` / `counter_utility` 之间切换，
+换对手会自动重开一局；右侧实时显示它封了几次站位、抢了几颗球。
+细节见 [OPPONENTS.md](OPPONENTS.md)。
 
 ---
 

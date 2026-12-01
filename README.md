@@ -52,6 +52,9 @@ python run_match.py
 
 - 窗口顶部：阶段 / 剩余时间 / 比分 / TIP 数
 - 按钮：暂停、重开、1×/2×/4×、全景 / 红 HIVE / 蓝 HIVE / 跟随 A
+- **AUTO 程序**：载入 / 校验 / 只跑 AUTO / AUTO + AI / 导出报告
+- **对手**：`scripted_v020` / `counter_blocker` / `counter_poacher` / `counter_mix` / `counter_utility`
+  —— 换对手会重开一局，底栏实时显示它封了几次站位、抢了几颗球
 - 勾选「玩家接管红队」：WASD 移动 A 车、空格投篮、E 捡球、Q 停车
 - 拖动画面旋转、滚轮缩放、窗口可拉伸
 
