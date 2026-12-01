@@ -82,6 +82,7 @@ python run_center.py
 | 批量跑分 | 场数 / seed / 进程数 → `run_batch.py` |
 | 评估器（固定种子） | 8 场 / 32 场 / 对比基线 → `run_eval.py`，出 95% 置信区间 |
 | 参数搜索（P3） | 随机 + 爬山调参，留出种子验收 → `run_search.py` |
+| 对手 | `--opponent counter_blocker\|counter_poacher\|counter_mix`（见 [docs/OPPONENTS.md](docs/OPPONENTS.md)） |
 | AUTO 程序（上传） | 浏览 / 校验 / 只跑 AUTO / 整场 / 在比赛窗口打开 |
 | 运行测试 | `pytest -q` |
 | 文档与目录 | 打开文档或直接跳目录 |

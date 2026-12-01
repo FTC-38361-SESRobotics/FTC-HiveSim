@@ -29,6 +29,11 @@ MONO = ("Consolas", 9)
 UI = ("Microsoft YaHei UI", 10)
 UI_B = ("Microsoft YaHei UI", 11, "bold")
 
+# 与 match/opponents.py 的 OPPONENTS 保持一致。
+# 这里写死是为了让控制中心在没装 mujoco 时也能启动（不能 import 那个包）。
+OPPONENT_NAMES = ("scripted_v020", "counter_blocker",
+                  "counter_poacher", "counter_mix")
+
 
 # ---------------------------------------------------------------- 路径 / 环境
 def project_root() -> Path:
@@ -133,6 +138,7 @@ class ControlCenter:
         self.n_var = tk.StringVar(value="8")
         self.jobs_var = tk.StringVar(value="1")
         self.eval_side = tk.StringVar(value="both")
+        self.opponent_var = tk.StringVar(value=OPPONENT_NAMES[0])
         self.status_var = tk.StringVar(value="就绪")
 
         root.title("BIOBUZZ 控制中心 · 仿真 / 比赛 / AUTO 程序")
@@ -306,6 +312,17 @@ class ControlCenter:
         om.pack(side="left")
         self._mk(row2, "对比基线", self.compare_eval,
                  width=10).pack(side="left", padx=6)
+
+        row3 = tk.Frame(body, bg=CARD)
+        row3.pack(fill="x", pady=(6, 0))
+        tk.Label(row3, text="对手", bg=CARD, fg=MUTED,
+                 font=(UI[0], 9)).pack(side="left", padx=(0, 4))
+        om2 = tk.OptionMenu(row3, self.opponent_var, *OPPONENT_NAMES)
+        om2.configure(bg=CARD_HI, fg=FG, activebackground="#1f2830",
+                      activeforeground=FG, relief="flat", highlightthickness=0,
+                      font=(UI[0], 9), width=15)
+        om2["menu"].configure(bg=CARD_HI, fg=FG, font=(UI[0], 9))
+        om2.pack(side="left")
 
     # ---- 5. 参数搜索
     def _card_search(self, parent):
@@ -531,7 +548,8 @@ class ControlCenter:
         self.launcher.run("评估", [
             "run_eval.py", "--n", str(n), "--seed", str(seed),
             "--jobs", str(jobs), "--out", out,
-            "--candidate-side", self.eval_side.get()])
+            "--candidate-side", self.eval_side.get(),
+            "--opponent", self.opponent_var.get()])
 
     def compare_eval(self):
         from tkinter import filedialog
@@ -555,6 +573,7 @@ class ControlCenter:
             "run_eval.py", "--n", "32", "--seed", str(self._in(self.seed_var, 0)),
             "--jobs", str(max(1, self._in(self.jobs_var, 4))),
             "--params", rel, "--candidate-side", self.eval_side.get(),
+            "--opponent", self.opponent_var.get(),
             "--compare", base, "--out", out])
 
     def run_tests(self):

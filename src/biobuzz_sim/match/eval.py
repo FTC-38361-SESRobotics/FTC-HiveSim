@@ -109,13 +109,16 @@ def _stuck_events(samples: List[dict]) -> int:
 
 
 def build_policies(seed: int, params: Optional[dict] = None,
-                   side: str = "both") -> dict:
+                   side: str = "both",
+                   opponent: str = "scripted_v020") -> dict:
     """按「候选控制了哪一边」构建双方策略。
 
-    side = "red" / "blue"：**单边替换** —— 候选只换这一边，另一边保持基线参数，
-    这样种子内的分差就是「候选 vs 基线」的直接对战结果；
-    side = "both"：两边同参数（原来的「配置 A / 配置 B」配对比较）。
+    side = "red" / "blue"：**单边替换** —— 候选只换这一边，另一边是对手；
+    side = "both"：两边同参数（配置 A / 配置 B 的配对比较）。
+
+    `opponent` 只作用于非候选那一边，取 `match.opponents.OPPONENTS` 里的名字。
     """
+    from .opponents import make_opponent
     from .policies import ScriptedPolicy
 
     cand = PolicyParams.from_dict(params) if params else PolicyParams()
@@ -123,20 +126,30 @@ def build_policies(seed: int, params: Optional[dict] = None,
     red_pp = cand if side in ("both", "red") else base
     blue_pp = cand if side in ("both", "blue") else base
     rng = np.random.default_rng(int(seed))
-    return {"red": ScriptedPolicy("red", rng, params=red_pp),
-            "blue": ScriptedPolicy("blue", rng, params=blue_pp)}
+
+    if side == "both":
+        red = ScriptedPolicy("red", rng, params=red_pp)
+        blue = ScriptedPolicy("blue", rng, params=blue_pp)
+    elif side == "red":
+        red = ScriptedPolicy("red", rng, params=red_pp)
+        blue = make_opponent(opponent, "blue", rng, blue_pp)
+    else:
+        red = make_opponent(opponent, "red", rng, red_pp)
+        blue = ScriptedPolicy("blue", rng, params=blue_pp)
+    return {"red": red, "blue": blue}
 
 
 def run_match(seed: int, params: Optional[dict] = None,
               seconds: Optional[float] = None,
-              side: str = "both") -> dict:
+              side: str = "both",
+              opponent: str = "scripted_v020") -> dict:
     """跑一场并返回指标（含卡死代理指标与候选方视角）。"""
     from .runner import MatchRunner
 
     cand_side = side if side in ("red", "blue") else "red"
     wall0 = time.perf_counter()
     runner = MatchRunner(seed=seed, visuals=False, field_collision=True,
-                         policies=build_policies(seed, params, side))
+                         policies=build_policies(seed, params, side, opponent))
     samples: List[dict] = []
     next_sample = 0.0
     try:
@@ -165,11 +178,16 @@ def run_match(seed: int, params: Optional[dict] = None,
         s["rp_total"] = s.get("rp", {}).get("rp", 0)
     me = red if cand_side == "red" else blue
     opp = blue if cand_side == "red" else red
+    opp_key = "blue" if cand_side == "red" else "red"
+    opp_pol = runner.policies.get(opp_key)
     return {
         "seed": seed,
         "params": (PolicyParams.from_dict(params) if params
                    else PolicyParams()).as_dict(),
         "candidate_side": cand_side,
+        "opponent": opponent,
+        "opponent_state": (opp_pol.snapshot()
+                           if hasattr(opp_pol, "snapshot") else None),
         "wall_s": round(wall, 2),
         "time": result["time"],
         "winner": result["winner"],
@@ -222,6 +240,11 @@ def summarize(rows: List[dict], wall_s: Optional[float] = None) -> dict:
         "n": n,
         "seeds": [r["seed"] for r in rows],
         "candidate_side": cand_side,
+        "opponent": rows[0].get("opponent", "scripted_v020"),
+        "opponent_blocks_mean": round(mean([
+            (r.get("opponent_state") or {}).get("blocks", 0) for r in rows]), 2),
+        "opponent_poaches_mean": round(mean([
+            (r.get("opponent_state") or {}).get("poaches", 0) for r in rows]), 2),
         "candidate_win_rate": round(cand_wins / n, 3),
         "candidate_score_mean": round(mean([_cand_metrics(r)[0] for r in rows]), 2),
         "opponent_score_mean": round(mean([_cand_metrics(r)[1] for r in rows]), 2),
@@ -319,8 +342,9 @@ def compare(base_rows: List[dict], cand_rows: List[dict]) -> dict:
 def evaluate(seed0: int, n: int, jobs: int,
              params: Optional[dict] = None,
              seconds: Optional[float] = None,
-             side: str = "both") -> dict:
-    jobs_list = [(seed0 + i, params, seconds, side) for i in range(n)]
+             side: str = "both",
+             opponent: str = "scripted_v020") -> dict:
+    jobs_list = [(seed0 + i, params, seconds, side, opponent) for i in range(n)]
     t0 = time.perf_counter()
     if jobs > 1 and n > 1:
         with ProcessPoolExecutor(max_workers=jobs) as ex:
@@ -332,8 +356,8 @@ def evaluate(seed0: int, n: int, jobs: int,
 
 
 def _run_job(job) -> dict:
-    seed, params, seconds, side = job
-    return run_match(seed, params, seconds, side)
+    seed, params, seconds, side, opponent = job
+    return run_match(seed, params, seconds, side, opponent)
 
 
 def _git_rev(root: Path) -> str:
@@ -388,6 +412,10 @@ def main(argv: Optional[list] = None) -> int:
                     default="both",
                     help="候选参数控制哪一边：red/blue = 单边替换（对手保持基线），"
                          "both = 两边同参数（默认）")
+    ap.add_argument("--opponent", default="scripted_v020",
+                    help="对手策略；单边替换时作用于非候选那一边。"
+                         "可选：scripted_v020 / counter_blocker / "
+                         "counter_poacher / counter_mix")
     ap.add_argument("--compare", default=None,
                     help="与已有的 baseline JSON 做配对比较")
     ap.add_argument("--seconds", type=float, default=None,
@@ -400,20 +428,23 @@ def main(argv: Optional[list] = None) -> int:
 
     payload = evaluate(args.seed, args.n, args.jobs,
                        params.as_dict() if args.params else None,
-                       args.seconds, side)
+                       args.seconds, side, args.opponent)
     summary = payload["summary"]
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 
     if side == "both":
         print("\n提示：--candidate-side both 时两队都用候选参数，"
-              "看 red/blue 均分；要做「候选 vs 基线」对战请用 --candidate-side red 或 blue。")
+              "看 red/blue 均分；要做「候选 vs 基线」对战请用 "
+              "--candidate-side red 或 blue。")
     else:
-        print(f"\n单边替换：候选 = {side}（对手 = "
-              f"{'blue' if side == 'red' else 'red'} 保持基线参数）")
+        opp_side = "blue" if side == "red" else "red"
+        print(f"\n单边替换：候选 = {side}（对手 = {opp_side}，"
+              f"策略 {args.opponent}）")
         print(f"  候选胜率 {summary['candidate_win_rate']:.1%}"
               f"  ({summary['candidate_win_rate'] * summary['n']:.0f}/{summary['n']})")
-        h2h = summary["cand_score_diff"]
-        print(f"  头对头分差 {_fmt_ci(h2h)}")
+        print(f"  头对头分差 {_fmt_ci(summary['cand_score_diff'])}")
+        print(f"  对手防守：封站位 {summary['opponent_blocks_mean']:.1f} 次/场，"
+              f"抢球 {summary['opponent_poaches_mean']:.1f} 次/场")
 
     if args.jsonl:
         p = Path(args.jsonl)

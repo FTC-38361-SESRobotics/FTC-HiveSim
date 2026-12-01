@@ -74,10 +74,24 @@
 - 控制中心新增「参数搜索（P3）」卡片：开始搜索 / 搜索 + 留出验证。
 - `docs/SEARCH.md`：目标函数、搜索空间、预算与首次实测结论。
 
+### 反应式对手（M1）
+- **`match/opponent.py`**：威胁建模 `estimate_threat(obs, alliance)` ——
+  从观测估计对方「还差多少克能翻」，给出 `level 0–3`、最可能出手的车、
+  对方在盯的球、已被占住的站位。只用观测里真实可得的字段。
+- **`match/opponents.py`**：三种角色 —— `rusher`（基线）/ `blocker`（占对方站位）/
+  `poacher`（抢对方在盯的球）；`CounterPolicy` 在 `ScriptedPolicy` 上做覆盖，
+  正在投篮/满载/末段时不会被打断。注册表 4 个对手：
+  `scripted_v020` / `counter_blocker` / `counter_poacher` / `counter_mix`。
+- `run_eval.py --opponent <name>`：单边替换时给非候选一方换策略；
+  报告新增 `opponent_blocks_mean` / `opponent_poaches_mean` 与逐场 `opponent_state`。
+- 控制中心评估器卡片加「对手」下拉框。
+- `docs/OPPONENTS.md`：角色、威胁模型、**实测结论（防守目前净负）**、M2 方向。
+- 测试：新增 25 个纯逻辑用例（威胁分级、站位选择、抢球判据、角色覆盖时机）。
+
 ### 测试
-- `pytest -q` → **162 passed**（原 38 + AUTO 62 + 控制中心 7 +
-  P0/单边替换 42 + 参数搜索 13）。
-  AUTO 格式/解释器、参数表、统计、搜索采样的用例都是纯逻辑，1 s 内跑完；
+- `pytest -q` → **187 passed**（原 38 + AUTO 62 + 控制中心 7 +
+  P0/单边替换 42 + 参数搜索 13 + 反应式对手 25）。
+  AUTO 格式/解释器、参数表、统计、搜索采样、威胁分级的用例都是纯逻辑，1 s 内跑完；
   端到端只跑 2 次仿真。
 
 ## v0.2.0 — 2026-11-29
