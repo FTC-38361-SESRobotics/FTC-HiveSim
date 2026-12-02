@@ -1,6 +1,6 @@
 # Changelog
 
-## 未发布 — AUTO 程序（2026-12-01）
+## v0.3.0 — 2026-12-02
 
 ### 新增
 - **用户上传 AUTO 程序**（`biobuzz.auto/1`，JSON / YAML）：声明式动作 +

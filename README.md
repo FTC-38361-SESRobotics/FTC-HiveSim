@@ -65,7 +65,7 @@ python run_batch.py --n 20 --seed 0 --out logs/matches.jsonl
 ```
 
 实现细节、实测数据和设计取舍见 [docs/MATCH.md](docs/MATCH.md)；
-策略评估口径与 v0.2.0 基线见 [docs/EVAL.md](docs/EVAL.md)；
+策略评估口径与基线见 [docs/EVAL.md](docs/EVAL.md)；
 参数搜索与留出验收见 [docs/SEARCH.md](docs/SEARCH.md)。
 
 ## 控制中心（一个窗口开全部程序）
@@ -108,6 +108,15 @@ python run_auto.py examples/auto/red_2bot.json --seed 7 --full     # 整场
 - 详细规格、实测出来的坑和报告字段：见 [docs/AUTO_PROGRAMS.md](docs/AUTO_PROGRAMS.md)。
 
 ## 历史版本
+
+### v0.3.0
+- **修复**：蓝方 HIVE 按 CAD 核实改为 180° 旋转（旧版是平移复制，红方多 6–9 分）
+- **AUTO 程序**：上传 JSON/YAML 例程，只跑 AUTO 或 AUTO + AI，校验/报告/导出
+- **控制中心** `run_center.py`：一个窗口开全部程序
+- **评估器** `run_eval.py`：固定种子 + 配对 95% CI + 单边替换（head-to-head）
+- **参数搜索** `run_search.py`：随机 + 爬山 + 留出验收
+- **对手**：威胁建模 + blocker / poacher + 效用重排（M1/M2）
+- 206 个测试
 
 ### v0.2.0
 - 新增 AI 比赛模式：4 台机器人 2v2、AUTO/TELEOP 完整 158 s
