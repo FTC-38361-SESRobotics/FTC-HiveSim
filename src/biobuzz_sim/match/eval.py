@@ -110,46 +110,56 @@ def _stuck_events(samples: List[dict]) -> int:
 
 def build_policies(seed: int, params: Optional[dict] = None,
                    side: str = "both",
-                   opponent: str = "scripted_v020") -> dict:
+                   opponent: str = "scripted_v020",
+                   behavior: Optional[dict] = None) -> dict:
     """按「候选控制了哪一边」构建双方策略。
 
     side = "red" / "blue"：**单边替换** —— 候选只换这一边，另一边是对手；
     side = "both"：两边同参数（配置 A / 配置 B 的配对比较）。
 
     `opponent` 只作用于非候选那一边，取 `match.opponents.OPPONENTS` 里的名字。
+    `behavior` 是行为层参数（`BehaviorParams` 的 dict），只作用于候选方。
     """
+    from .behavior import BehaviorParams
     from .opponents import make_opponent
     from .policies import ScriptedPolicy
 
     cand = PolicyParams.from_dict(params) if params else PolicyParams()
     base = PolicyParams()
+    cand_beh = (BehaviorParams.from_dict(behavior) if behavior
+                else BehaviorParams())
+    base_beh = BehaviorParams()
     red_pp = cand if side in ("both", "red") else base
     blue_pp = cand if side in ("both", "blue") else base
+    red_beh = cand_beh if side in ("both", "red") else base_beh
+    blue_beh = cand_beh if side in ("both", "blue") else base_beh
     rng = np.random.default_rng(int(seed))
 
     if side == "both":
-        red = ScriptedPolicy("red", rng, params=red_pp)
-        blue = ScriptedPolicy("blue", rng, params=blue_pp)
+        red = ScriptedPolicy("red", rng, params=red_pp, behavior=red_beh)
+        blue = ScriptedPolicy("blue", rng, params=blue_pp, behavior=blue_beh)
     elif side == "red":
-        red = ScriptedPolicy("red", rng, params=red_pp)
+        red = ScriptedPolicy("red", rng, params=red_pp, behavior=red_beh)
         blue = make_opponent(opponent, "blue", rng, blue_pp)
     else:
         red = make_opponent(opponent, "red", rng, red_pp)
-        blue = ScriptedPolicy("blue", rng, params=blue_pp)
+        blue = ScriptedPolicy("blue", rng, params=blue_pp, behavior=blue_beh)
     return {"red": red, "blue": blue}
 
 
 def run_match(seed: int, params: Optional[dict] = None,
               seconds: Optional[float] = None,
               side: str = "both",
-              opponent: str = "scripted_v020") -> dict:
+              opponent: str = "scripted_v020",
+              behavior: Optional[dict] = None) -> dict:
     """跑一场并返回指标（含卡死代理指标与候选方视角）。"""
     from .runner import MatchRunner
 
     cand_side = side if side in ("red", "blue") else "red"
     wall0 = time.perf_counter()
     runner = MatchRunner(seed=seed, visuals=False, field_collision=True,
-                         policies=build_policies(seed, params, side, opponent))
+                         policies=build_policies(seed, params, side, opponent,
+                                                 behavior))
     samples: List[dict] = []
     next_sample = 0.0
     try:
@@ -184,6 +194,7 @@ def run_match(seed: int, params: Optional[dict] = None,
         "seed": seed,
         "params": (PolicyParams.from_dict(params) if params
                    else PolicyParams()).as_dict(),
+        "behavior": dict(behavior or {}),
         "candidate_side": cand_side,
         "opponent": opponent,
         "opponent_state": (opp_pol.snapshot()
@@ -343,8 +354,10 @@ def evaluate(seed0: int, n: int, jobs: int,
              params: Optional[dict] = None,
              seconds: Optional[float] = None,
              side: str = "both",
-             opponent: str = "scripted_v020") -> dict:
-    jobs_list = [(seed0 + i, params, seconds, side, opponent) for i in range(n)]
+             opponent: str = "scripted_v020",
+             behavior: Optional[dict] = None) -> dict:
+    jobs_list = [(seed0 + i, params, seconds, side, opponent, behavior)
+                 for i in range(n)]
     t0 = time.perf_counter()
     if jobs > 1 and n > 1:
         with ProcessPoolExecutor(max_workers=jobs) as ex:
@@ -356,8 +369,8 @@ def evaluate(seed0: int, n: int, jobs: int,
 
 
 def _run_job(job) -> dict:
-    seed, params, seconds, side, opponent = job
-    return run_match(seed, params, seconds, side, opponent)
+    seed, params, seconds, side, opponent, behavior = job
+    return run_match(seed, params, seconds, side, opponent, behavior)
 
 
 def _git_rev(root: Path) -> str:

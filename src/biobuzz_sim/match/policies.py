@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import math
 from typing import Dict, Optional, Protocol
 
 from . import rules
@@ -22,11 +23,15 @@ class Policy(Protocol):
 
 class ScriptedPolicy:
     def __init__(self, alliance: str, rng, label: str = "rusher",
-                 params: PolicyParams | None = None):
+                 params: PolicyParams | None = None,
+                 behavior: "BehaviorParams | None" = None):
         self.alliance = alliance
         self.rng = rng
         self.label = label
         self.params = params or PolicyParams()
+        # 行为层参数（2026-12-02）：默认值 = 原有写死行为
+        from .behavior import BehaviorParams
+        self.behavior = behavior or BehaviorParams()
         self.my_keys = ("A", "B") if alliance == "red" else ("C", "D")
         self.mode = "farm"            # farm：攒球；attack：去投
         self.claims: Dict[int, str] = {}
@@ -67,14 +72,16 @@ class ScriptedPolicy:
             self.farm_t = 0.0
 
         acts: Dict[str, Action] = {}
+        beh = self.behavior
         for i, r in enumerate(my):
+            role = beh.roles[i] if i < len(beh.roles) else "any"
             stance = (hive.stances[i] if hive is not None else None)
             # v2 末段：先花（NECTAR），最后 10 s 停车
             has_nectar = any("NECTAR" in k for k in r.carrying)
             if obs.remaining <= params.park_remaining_s:
                 acts[r.key] = Action("park", target=self._loading_center())
                 continue
-            if obs.remaining <= rules.NECTAR_UNLOCK_REMAINING_S and has_nectar:
+            if (obs.remaining <= rules.NECTAR_UNLOCK_REMAINING_S and has_nectar):
                 fl = self._claim_flower(obs, r)
                 if fl is not None:
                     acts[r.key] = Action("flower", target=(fl.x, fl.y))
@@ -89,10 +96,14 @@ class ScriptedPolicy:
                     and sum(rr.carried for rr in my) < params.garden_max_total):
                 acts[r.key] = Action("garden", target=self._garden_center())
                 continue
-            if self.mode == "attack" and r.carried > 0 and stance is not None:
+            if self._should_shoot(obs, r, role, total, stance):
                 acts[r.key] = Action("shoot", target=stance, hive=self.alliance)
             elif r.carried >= limit and stance is not None:
                 acts[r.key] = Action("hold", target=stance, hive=self.alliance)
+            elif role == "finisher":
+                # finisher 不捡球：留在站位附近等队友
+                acts[r.key] = (Action("hold", target=stance, hive=self.alliance)
+                               if stance is not None else Action())
             else:
                 ball = self._claim_nearest(obs, r)
                 if ball is not None:
@@ -101,11 +112,37 @@ class ScriptedPolicy:
                     acts[r.key] = Action("goto", target=self._roam_xy())
         return acts
 
-    # ------------------------------------------------ 分球
+    # ------------------------------------------------ 行为层决策
+    def _should_shoot(self, obs: Observation, r: RobotObs, role: str,
+                      total: int, stance) -> bool:
+        """是否让这台车现在就去射。默认 = 「进攻模式 + 有球」。"""
+        if stance is None or r.carried <= 0:
+            return False
+        beh = self.behavior
+        if role == "finisher":
+            # finisher 只在「能凑成一次翻转」时出手
+            return total >= 8 or self.mode == "attack"
+        if role == "feeder" and self.mode != "attack":
+            return False
+        if self.mode != "attack":
+            return False
+        mode = beh.shoot_mode
+        if mode == "pair":
+            return total >= 8
+        if mode == "window":
+            # 只在剩余时间落在「还能跑一个来回」的窗口里
+            return obs.remaining > self.params.park_remaining_s + 6.0
+        return True
+
     def _claim_nearest(self, obs: Observation, robot: RobotObs) -> Optional[BallObs]:
         best = None
-        best_d = 1e9
+        best_key = 1e18
         unlocked = obs.remaining <= rules.NECTAR_UNLOCK_REMAINING_S
+        pick = self.behavior.pick_mode
+        enemy = "blue" if self.alliance == "red" else "red"
+        enemy_xy = [(r.x, r.y) for r in obs.robots.values() if r.alliance == enemy]
+        hive = obs.hives.get(self.alliance)
+        hive_xy = (tuple(hive.mouth_xy) if hive is not None else (0.0, 0.0))
         for b in obs.balls:
             # G408：不认领对手的 NECTAR
             if b.kind.startswith("NECTAR_") and b.kind != f"NECTAR_{self.alliance}":
@@ -117,8 +154,18 @@ class ScriptedPolicy:
             if owner is not None and owner != robot.key:
                 continue
             d = (b.x - robot.x) ** 2 + (b.y - robot.y) ** 2
-            if d < best_d:
-                best, best_d = b, d
+            if pick == "enemy_first":
+                # 离对手越近越优先（断粮），距离作为次序
+                de = min((math.hypot(b.x - ex, b.y - ey) for ex, ey in enemy_xy),
+                         default=9.9)
+                key = de + 0.25 * math.sqrt(d)
+            elif pick == "hive_side":
+                dh = math.hypot(b.x - hive_xy[0], b.y - hive_xy[1])
+                key = math.sqrt(d) * 0.5 + dh
+            else:
+                key = d
+            if key < best_key:
+                best, best_key = b, key
         if best is not None:
             self.claims[best.id] = robot.key
         return best

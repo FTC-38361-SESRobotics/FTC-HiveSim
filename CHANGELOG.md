@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.3.2 — 2026-12-02（未发布）
+
+### 行为层参数搜索
+- **`match/behavior.py`**：`BehaviorParams` —— 把写死的**行为结构**抽成可搜参数：
+  角色分配（feeder/finisher）、出手时机（any/pair/window）、
+  捡球优先级（nearest/enemy_first/hive_side）。默认值逐字等于既有行为，
+  并由 `tests/test_behavior_params.py` + 「默认参数逐场复现 v022 基线」双重锁定。
+- **`tools/behavior_sweep.py`**：36 种行为组合全量扫描。
+- **`tools/behavior_eval.py`**：行为参数的留出验证 CLI。
+- `build_policies(behavior=…)` / `evaluate(behavior=…)` 贯通到评估器。
+- `docs/BEHAVIOR.md`：行为空间、扫描结果、留出结论与方法论诊断。
+
+**结果**：训练集扫描信号比阈值层强得多（最好 +14.07 vs +6.2），
+但**留出验证未通过**（−11.44 [−39.62, +16.74]）。诊断：训练 8 种子的
+CI 宽 ±25，36 个组合里挑最好等于挑噪声最大值。
+下一步：训练 16–24 种子 + 组合砍到 12 个 + 指标改用胜率。
+
+### 测试
+- `pytest -q` → **229 passed**（+18 行为参数 +3 搜索空间）
+
 ## v0.3.1 — 2026-12-02（未发布）
 
 ### 二轮对称性修复（挖出四个隐藏不对称）

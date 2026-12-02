@@ -38,6 +38,32 @@ SEARCH_SPACE: Dict[str, Tuple[float, float, float, bool]] = {
     "flower_reach_m": (0.50, 1.20, 0.10, False),
 }
 
+# 行为层可搜空间（2026-12-02）：离散的行为结构，用「枚举邻居」爬山。
+# 阈值空间的效应小于比赛噪声（三轮过拟合），大效应在行为层。
+BEHAVIOR_SPACE: Dict[str, Tuple[str, ...]] = {
+    "role_assign": ("any_any", "feeder_finisher", "finisher_feeder",
+                    "finisher_finisher"),
+    "shoot_mode": ("any", "pair", "window"),
+    "pick_mode": ("nearest", "enemy_first", "hive_side"),
+}
+
+
+def behavior_from_key(key: str) -> dict:
+    """把行为空间的一个采样点换成 `BehaviorParams` 的 dict。"""
+    role_key, shoot, pick = key.split("|")
+    r0, r1 = role_key.split("_")
+    return {"role0": r0, "role1": r1, "shoot_mode": shoot, "pick_mode": pick}
+
+
+def enumerate_behaviors() -> list:
+    """行为空间的全部组合（4 × 3 × 3 = 36 个），供全量扫描用。"""
+    out = []
+    for roles in BEHAVIOR_SPACE["role_assign"]:
+        for shoot in BEHAVIOR_SPACE["shoot_mode"]:
+            for pick in BEHAVIOR_SPACE["pick_mode"]:
+                out.append(f"{roles}|{shoot}|{pick}")
+    return out
+
 WEIGHTS = {"score": 1.0, "rp": 0.0, "fouls": 1.0, "stuck": 0.1}
 # 2026-12-02：目标只保留「配对分差」。
 # 之前 RP 权重 1.0、分差 0.1，两轮搜索都被 RP 的小样本噪声主导
@@ -112,10 +138,46 @@ def score_summary(summary: dict, base_summary: dict) -> float:
 
 
 # ---------------------------------------------------------------- 评估
-def eval_params(params: dict, seed0: int, n: int, jobs: int,
-                side: str = "red") -> dict:
-    payload = evaluate(seed0, n, jobs, params, None, side)
+def eval_params(params: Optional[dict], seed0: int, n: int, jobs: int,
+                side: str = "red", behavior: Optional[dict] = None) -> dict:
+    payload = evaluate(seed0, n, jobs, params, None, side,
+                       "scripted_v020", behavior)
     return payload["summary"]
+
+
+def sweep_behaviors(seed0: int, n: int, jobs: int, side: str = "red",
+                    limit: Optional[int] = None, log=print) -> dict:
+    """行为层全量扫描：36 个组合各跑 n 场，按配对分差排名。
+
+    行为是离散结构，组合数不多（4 角色分配 × 3 出手时机 × 3 捡球优先级），
+    直接扫全量比随机搜索更彻底，也更容易解释「哪个维度真的有用」。
+    """
+    t0 = time.perf_counter()
+    base = eval_params(None, seed0, n, jobs, side)
+    log(f"基线（默认行为）：候选均分 {base['candidate_score_mean']:.1f} / "
+        f"RP {base['candidate_rp_mean']:.2f}")
+    keys = enumerate_behaviors()
+    if limit is not None:
+        keys = keys[:limit]
+    rows = []
+    for key in keys:
+        beh = behavior_from_key(key)
+        summary = eval_params(None, seed0, n, jobs, side, beh)
+        obj = score_summary(summary, base)
+        rows.append({"key": key, "behavior": beh, "objective": obj,
+                     "summary": summary})
+        log(f"  {key:38s} obj {obj:+7.2f}  分差 "
+            f"{summary['cand_score_diff']['mean']:+6.1f}  "
+            f"胜率 {summary['candidate_win_rate']:.0%}")
+    rows.sort(key=lambda r: -r["objective"])
+    return {
+        "kind": "behavior_sweep",
+        "side": side, "seed0": seed0, "seeds": n, "jobs": jobs,
+        "baseline": base,
+        "rows": rows,
+        "best": rows[0] if rows else None,
+        "wall_s": round(time.perf_counter() - t0, 1),
+    }
 
 
 def search(candidates: int = 4, seeds: int = 16, jobs: int = 8,
