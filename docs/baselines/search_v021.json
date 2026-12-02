@@ -1,0 +1,773 @@
+{
+  "side": "red",
+  "seed0": 0,
+  "seeds": 6,
+  "jobs": 8,
+  "candidates": 6,
+  "hill_rounds": 1,
+  "search_seed": 0,
+  "max_evals": 8,
+  "evals_used": 8,
+  "baseline": {
+    "n": 6,
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "candidate_side": "red",
+    "opponent": "scripted_v020",
+    "opponent_blocks_mean": 0.0,
+    "opponent_poaches_mean": 0.0,
+    "candidate_win_rate": 0.5,
+    "candidate_score_mean": 94.33,
+    "opponent_score_mean": 95.33,
+    "candidate_rp_mean": 2.0,
+    "cand_score_diff": {
+      "n": 6,
+      "mean": -1.0,
+      "lo": -34.76,
+      "hi": 32.76,
+      "se": 13.13
+    },
+    "red_mean": 94.33,
+    "blue_mean": 95.33,
+    "rp_per_match": 3.833,
+    "tips_per_match": 6.333,
+    "fouls_per_match": 0.0,
+    "stuck_per_match": 16.833,
+    "auto_points_mean": 48.67,
+    "flower_points_mean": 33.0,
+    "garden_points_mean": 1.17,
+    "win_rate": {
+      "red": 0.5,
+      "blue": 0.5,
+      "tie": 0.0
+    },
+    "match_wall_s_mean": 32.52,
+    "wall_s": 35.0
+  },
+  "baseline_params": {
+    "carry_limit": 4,
+    "farm_timeout_s": 40.0,
+    "force_attack_remaining_s": 20.0,
+    "park_remaining_s": 10.0,
+    "garden_remaining_s": 12.0,
+    "garden_max_total": 8,
+    "flower_reach_m": 0.75,
+    "roam_red": [
+      -1.1,
+      -1.2
+    ],
+    "roam_blue": [
+      1.1,
+      -1.2
+    ]
+  },
+  "history": [
+    {
+      "params": {
+        "farm_timeout_s": 43.5,
+        "force_attack_remaining_s": 16.5,
+        "park_remaining_s": 4.5,
+        "garden_remaining_s": 5.5,
+        "garden_max_total": 7.0,
+        "flower_reach_m": 1.0
+      },
+      "objective": -1.9164,
+      "summary": {
+        "n": 6,
+        "seeds": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "candidate_side": "red",
+        "opponent": "scripted_v020",
+        "opponent_blocks_mean": 0.0,
+        "opponent_poaches_mean": 0.0,
+        "candidate_win_rate": 0.333,
+        "candidate_score_mean": 92.5,
+        "opponent_score_mean": 109.0,
+        "candidate_rp_mean": 1.667,
+        "cand_score_diff": {
+          "n": 6,
+          "mean": -16.5,
+          "lo": -39.84,
+          "hi": 6.84,
+          "se": 9.077
+        },
+        "red_mean": 92.5,
+        "blue_mean": 109.0,
+        "rp_per_match": 4.167,
+        "tips_per_match": 6.833,
+        "fouls_per_match": 0.0,
+        "stuck_per_match": 16.167,
+        "auto_points_mean": 48.67,
+        "flower_points_mean": 28.33,
+        "garden_points_mean": 1.5,
+        "win_rate": {
+          "red": 0.333,
+          "blue": 0.667,
+          "tie": 0.0
+        },
+        "match_wall_s_mean": 32.29,
+        "wall_s": 34.1
+      },
+      "phase": "random"
+    },
+    {
+      "params": {
+        "farm_timeout_s": 42.5,
+        "force_attack_remaining_s": 31.5,
+        "park_remaining_s": 12.5,
+        "garden_remaining_s": 23.5,
+        "garden_max_total": 7.0,
+        "flower_reach_m": 0.5
+      },
+      "objective": -2.5494,
+      "summary": {
+        "n": 6,
+        "seeds": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "candidate_side": "red",
+        "opponent": "scripted_v020",
+        "opponent_blocks_mean": 0.0,
+        "opponent_poaches_mean": 0.0,
+        "candidate_win_rate": 0.167,
+        "candidate_score_mean": 95.5,
+        "opponent_score_mean": 112.83,
+        "candidate_rp_mean": 1.167,
+        "cand_score_diff": {
+          "n": 6,
+          "mean": -17.33,
+          "lo": -42.74,
+          "hi": 8.07,
+          "se": 9.882
+        },
+        "red_mean": 95.5,
+        "blue_mean": 112.83,
+        "rp_per_match": 4.167,
+        "tips_per_match": 6.5,
+        "fouls_per_match": 0.0,
+        "stuck_per_match": 16.667,
+        "auto_points_mean": 48.67,
+        "flower_points_mean": 41.83,
+        "garden_points_mean": 1.17,
+        "win_rate": {
+          "red": 0.167,
+          "blue": 0.833,
+          "tie": 0.0
+        },
+        "match_wall_s_mean": 32.91,
+        "wall_s": 34.9
+      },
+      "phase": "random"
+    },
+    {
+      "params": {
+        "farm_timeout_s": 53.5,
+        "force_attack_remaining_s": 9.0,
+        "park_remaining_s": 15.5,
+        "garden_remaining_s": 8.5,
+        "garden_max_total": 7.0,
+        "flower_reach_m": 1.0
+      },
+      "objective": -2.7834,
+      "summary": {
+        "n": 6,
+        "seeds": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "candidate_side": "red",
+        "opponent": "scripted_v020",
+        "opponent_blocks_mean": 0.0,
+        "opponent_poaches_mean": 0.0,
+        "candidate_win_rate": 0.167,
+        "candidate_score_mean": 89.0,
+        "opponent_score_mean": 110.83,
+        "candidate_rp_mean": 1.333,
+        "cand_score_diff": {
+          "n": 6,
+          "mean": -21.83,
+          "lo": -41.43,
+          "hi": -2.24,
+          "se": 7.622
+        },
+        "red_mean": 89.0,
+        "blue_mean": 110.83,
+        "rp_per_match": 4.333,
+        "tips_per_match": 6.5,
+        "fouls_per_match": 0.0,
+        "stuck_per_match": 16.167,
+        "auto_points_mean": 48.67,
+        "flower_points_mean": 28.33,
+        "garden_points_mean": 1.17,
+        "win_rate": {
+          "red": 0.167,
+          "blue": 0.833,
+          "tie": 0.0
+        },
+        "match_wall_s_mean": 32.08,
+        "wall_s": 34.0
+      },
+      "phase": "random"
+    },
+    {
+      "params": {
+        "farm_timeout_s": 28.5,
+        "force_attack_remaining_s": 21.5,
+        "park_remaining_s": 4.5,
+        "garden_remaining_s": 7.5,
+        "garden_max_total": 7.0,
+        "flower_reach_m": 1.0
+      },
+      "objective": 0.234,
+      "summary": {
+        "n": 6,
+        "seeds": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "candidate_side": "red",
+        "opponent": "scripted_v020",
+        "opponent_blocks_mean": 0.0,
+        "opponent_poaches_mean": 0.0,
+        "candidate_win_rate": 0.5,
+        "candidate_score_mean": 93.67,
+        "opponent_score_mean": 98.0,
+        "candidate_rp_mean": 2.667,
+        "cand_score_diff": {
+          "n": 6,
+          "mean": -4.33,
+          "lo": -23.74,
+          "hi": 15.07,
+          "se": 7.548
+        },
+        "red_mean": 93.67,
+        "blue_mean": 98.0,
+        "rp_per_match": 4.167,
+        "tips_per_match": 7.0,
+        "fouls_per_match": 0.0,
+        "stuck_per_match": 16.833,
+        "auto_points_mean": 48.67,
+        "flower_points_mean": 22.83,
+        "garden_points_mean": 0.67,
+        "win_rate": {
+          "red": 0.5,
+          "blue": 0.333,
+          "tie": 0.167
+        },
+        "match_wall_s_mean": 33.53,
+        "wall_s": 35.2
+      },
+      "phase": "random"
+    },
+    {
+      "params": {
+        "farm_timeout_s": 42.5,
+        "force_attack_remaining_s": 20.5,
+        "park_remaining_s": 20.0,
+        "garden_remaining_s": 24.5,
+        "garden_max_total": 7.0,
+        "flower_reach_m": 1.0
+      },
+      "objective": -3.5837,
+      "summary": {
+        "n": 6,
+        "seeds": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "candidate_side": "red",
+        "opponent": "scripted_v020",
+        "opponent_blocks_mean": 0.0,
+        "opponent_poaches_mean": 0.0,
+        "candidate_win_rate": 0.167,
+        "candidate_score_mean": 82.5,
+        "opponent_score_mean": 109.17,
+        "candidate_rp_mean": 1.0,
+        "cand_score_diff": {
+          "n": 6,
+          "mean": -26.67,
+          "lo": -46.52,
+          "hi": -6.81,
+          "se": 7.723
+        },
+        "red_mean": 82.5,
+        "blue_mean": 109.17,
+        "rp_per_match": 4.0,
+        "tips_per_match": 6.333,
+        "fouls_per_match": 0.0,
+        "stuck_per_match": 16.0,
+        "auto_points_mean": 48.67,
+        "flower_points_mean": 28.33,
+        "garden_points_mean": 1.17,
+        "win_rate": {
+          "red": 0.167,
+          "blue": 0.833,
+          "tie": 0.0
+        },
+        "match_wall_s_mean": 32.08,
+        "wall_s": 34.9
+      },
+      "phase": "random"
+    },
+    {
+      "params": {
+        "farm_timeout_s": 46.0,
+        "force_attack_remaining_s": 20.5,
+        "park_remaining_s": 6.0,
+        "garden_remaining_s": 19.5,
+        "garden_max_total": 6.0,
+        "flower_reach_m": 0.5
+      },
+      "objective": -2.5497,
+      "summary": {
+        "n": 6,
+        "seeds": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "candidate_side": "red",
+        "opponent": "scripted_v020",
+        "opponent_blocks_mean": 0.0,
+        "opponent_poaches_mean": 0.0,
+        "candidate_win_rate": 0.167,
+        "candidate_score_mean": 94.0,
+        "opponent_score_mean": 108.83,
+        "candidate_rp_mean": 1.0,
+        "cand_score_diff": {
+          "n": 6,
+          "mean": -14.83,
+          "lo": -40.6,
+          "hi": 10.93,
+          "se": 10.021
+        },
+        "red_mean": 94.0,
+        "blue_mean": 108.83,
+        "rp_per_match": 3.833,
+        "tips_per_match": 6.333,
+        "fouls_per_match": 0.0,
+        "stuck_per_match": 17.5,
+        "auto_points_mean": 48.67,
+        "flower_points_mean": 42.5,
+        "garden_points_mean": 1.17,
+        "win_rate": {
+          "red": 0.167,
+          "blue": 0.833,
+          "tie": 0.0
+        },
+        "match_wall_s_mean": 31.83,
+        "wall_s": 33.8
+      },
+      "phase": "random"
+    },
+    {
+      "params": {
+        "farm_timeout_s": 28.5,
+        "force_attack_remaining_s": 21.5,
+        "park_remaining_s": 7.5,
+        "garden_remaining_s": 7.5,
+        "garden_max_total": 7.0,
+        "flower_reach_m": 1.0
+      },
+      "objective": -0.884,
+      "summary": {
+        "n": 6,
+        "seeds": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "candidate_side": "red",
+        "opponent": "scripted_v020",
+        "opponent_blocks_mean": 0.0,
+        "opponent_poaches_mean": 0.0,
+        "candidate_win_rate": 0.333,
+        "candidate_score_mean": 91.67,
+        "opponent_score_mean": 98.83,
+        "candidate_rp_mean": 1.833,
+        "cand_score_diff": {
+          "n": 6,
+          "mean": -7.17,
+          "lo": -26.11,
+          "hi": 11.78,
+          "se": 7.368
+        },
+        "red_mean": 91.67,
+        "blue_mean": 98.83,
+        "rp_per_match": 4.167,
+        "tips_per_match": 7.0,
+        "fouls_per_match": 0.0,
+        "stuck_per_match": 16.833,
+        "auto_points_mean": 48.67,
+        "flower_points_mean": 22.83,
+        "garden_points_mean": 0.83,
+        "win_rate": {
+          "red": 0.333,
+          "blue": 0.667,
+          "tie": 0.0
+        },
+        "match_wall_s_mean": 31.84,
+        "wall_s": 34.0
+      },
+      "phase": "hill1"
+    },
+    {
+      "params": {
+        "farm_timeout_s": 43.5,
+        "force_attack_remaining_s": 16.5,
+        "park_remaining_s": 4.5,
+        "garden_remaining_s": 5.0,
+        "garden_max_total": 7.0,
+        "flower_reach_m": 1.0
+      },
+      "objective": -1.8994,
+      "summary": {
+        "n": 6,
+        "seeds": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "candidate_side": "red",
+        "opponent": "scripted_v020",
+        "opponent_blocks_mean": 0.0,
+        "opponent_poaches_mean": 0.0,
+        "candidate_win_rate": 0.333,
+        "candidate_score_mean": 92.67,
+        "opponent_score_mean": 109.0,
+        "candidate_rp_mean": 1.667,
+        "cand_score_diff": {
+          "n": 6,
+          "mean": -16.33,
+          "lo": -39.42,
+          "hi": 6.75,
+          "se": 8.98
+        },
+        "red_mean": 92.67,
+        "blue_mean": 109.0,
+        "rp_per_match": 4.167,
+        "tips_per_match": 6.833,
+        "fouls_per_match": 0.0,
+        "stuck_per_match": 16.167,
+        "auto_points_mean": 48.67,
+        "flower_points_mean": 28.33,
+        "garden_points_mean": 1.67,
+        "win_rate": {
+          "red": 0.333,
+          "blue": 0.667,
+          "tie": 0.0
+        },
+        "match_wall_s_mean": 32.26,
+        "wall_s": 34.1
+      },
+      "phase": "hill1"
+    }
+  ],
+  "best": {
+    "params": {
+      "farm_timeout_s": 28.5,
+      "force_attack_remaining_s": 21.5,
+      "park_remaining_s": 4.5,
+      "garden_remaining_s": 7.5,
+      "garden_max_total": 7.0,
+      "flower_reach_m": 1.0
+    },
+    "objective": 0.234,
+    "summary": {
+      "n": 6,
+      "seeds": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_blocks_mean": 0.0,
+      "opponent_poaches_mean": 0.0,
+      "candidate_win_rate": 0.5,
+      "candidate_score_mean": 93.67,
+      "opponent_score_mean": 98.0,
+      "candidate_rp_mean": 2.667,
+      "cand_score_diff": {
+        "n": 6,
+        "mean": -4.33,
+        "lo": -23.74,
+        "hi": 15.07,
+        "se": 7.548
+      },
+      "red_mean": 93.67,
+      "blue_mean": 98.0,
+      "rp_per_match": 4.167,
+      "tips_per_match": 7.0,
+      "fouls_per_match": 0.0,
+      "stuck_per_match": 16.833,
+      "auto_points_mean": 48.67,
+      "flower_points_mean": 22.83,
+      "garden_points_mean": 0.67,
+      "win_rate": {
+        "red": 0.5,
+        "blue": 0.333,
+        "tie": 0.167
+      },
+      "match_wall_s_mean": 33.53,
+      "wall_s": 35.2
+    },
+    "phase": "random"
+  },
+  "wall_s": 310.1,
+  "holdout": {
+    "seed0": 32,
+    "n": 16,
+    "candidate": {
+      "n": 16,
+      "seeds": [
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47
+      ],
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_blocks_mean": 0.0,
+      "opponent_poaches_mean": 0.0,
+      "candidate_win_rate": 0.188,
+      "candidate_score_mean": 84.81,
+      "opponent_score_mean": 102.81,
+      "candidate_rp_mean": 1.062,
+      "cand_score_diff": {
+        "n": 16,
+        "mean": -18.0,
+        "lo": -29.63,
+        "hi": -6.37,
+        "se": 5.457
+      },
+      "red_mean": 84.81,
+      "blue_mean": 102.81,
+      "rp_per_match": 3.812,
+      "tips_per_match": 6.5,
+      "fouls_per_match": 0.0,
+      "stuck_per_match": 17.312,
+      "auto_points_mean": 50.12,
+      "flower_points_mean": 26.44,
+      "garden_points_mean": 1.5,
+      "win_rate": {
+        "red": 0.188,
+        "blue": 0.812,
+        "tie": 0.0
+      },
+      "match_wall_s_mean": 35.77
+    },
+    "baseline": {
+      "n": 16,
+      "seeds": [
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47
+      ],
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_blocks_mean": 0.0,
+      "opponent_poaches_mean": 0.0,
+      "candidate_win_rate": 0.562,
+      "candidate_score_mean": 97.81,
+      "opponent_score_mean": 94.5,
+      "candidate_rp_mean": 2.0,
+      "cand_score_diff": {
+        "n": 16,
+        "mean": 3.31,
+        "lo": -11.91,
+        "hi": 18.54,
+        "se": 7.145
+      },
+      "red_mean": 97.81,
+      "blue_mean": 94.5,
+      "rp_per_match": 3.688,
+      "tips_per_match": 6.125,
+      "fouls_per_match": 0.0,
+      "stuck_per_match": 18.0,
+      "auto_points_mean": 50.12,
+      "flower_points_mean": 37.56,
+      "garden_points_mean": 1.56,
+      "win_rate": {
+        "red": 0.562,
+        "blue": 0.438,
+        "tie": 0.0
+      },
+      "match_wall_s_mean": 35.28
+    },
+    "compare": {
+      "n": 16,
+      "seeds": [
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47
+      ],
+      "candidate_side": "red",
+      "metrics": {
+        "cand_score": {
+          "n": 16,
+          "mean": -13.0,
+          "lo": -22.02,
+          "hi": -3.98,
+          "se": 4.231
+        },
+        "opp_score": {
+          "n": 16,
+          "mean": 8.31,
+          "lo": -1.4,
+          "hi": 18.02,
+          "se": 4.556
+        },
+        "cand_score_diff": {
+          "n": 16,
+          "mean": -21.31,
+          "lo": -34.74,
+          "hi": -7.88,
+          "se": 6.302
+        },
+        "red_score": {
+          "n": 16,
+          "mean": -13.0,
+          "lo": -22.02,
+          "hi": -3.98,
+          "se": 4.231
+        },
+        "blue_score": {
+          "n": 16,
+          "mean": 8.31,
+          "lo": -1.4,
+          "hi": 18.02,
+          "se": 4.556
+        },
+        "rp_total": {
+          "n": 16,
+          "mean": 0.12,
+          "lo": -0.3,
+          "hi": 0.55,
+          "se": 0.202
+        },
+        "tips": {
+          "n": 16,
+          "mean": 0.38,
+          "lo": -0.27,
+          "hi": 1.02,
+          "se": 0.301
+        },
+        "stuck": {
+          "n": 16,
+          "mean": -0.69,
+          "lo": -2.51,
+          "hi": 1.13,
+          "se": 0.855
+        },
+        "fouls": {
+          "n": 16,
+          "mean": 0.0,
+          "lo": 0.0,
+          "hi": 0.0,
+          "se": 0.0
+        }
+      },
+      "head_to_head": {
+        "n": 16,
+        "mean": -18.0,
+        "lo": -29.63,
+        "hi": -6.37,
+        "se": 5.457
+      },
+      "candidate_wins": 3,
+      "candidate_win_rate": 0.188,
+      "cand_better": {
+        "better": 2,
+        "worse": 13,
+        "same": 1
+      }
+    },
+    "passed": {
+      "win_rate_ok": false,
+      "rp_ok": false,
+      "rp_delta": -0.938,
+      "no_regression": true,
+      "passed": false
+    }
+  }
+}
