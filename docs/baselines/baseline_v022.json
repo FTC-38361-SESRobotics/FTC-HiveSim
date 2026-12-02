@@ -1,0 +1,2114 @@
+{
+  "kind": "biobuzz.eval/1",
+  "label": "baseline_v020",
+  "created": "2026-12-02T20:20:10",
+  "git": "eef8d59",
+  "python": "3.14.0",
+  "mujoco": "4.0.1",
+  "seed0": 0,
+  "jobs": 8,
+  "candidate_side": "both",
+  "params": {
+    "carry_limit": 4,
+    "farm_timeout_s": 40.0,
+    "force_attack_remaining_s": 20.0,
+    "park_remaining_s": 10.0,
+    "garden_remaining_s": 12.0,
+    "garden_max_total": 8,
+    "flower_reach_m": 0.75,
+    "roam_red": [
+      -1.1,
+      -1.2
+    ],
+    "roam_blue": [
+      1.1,
+      -1.2
+    ]
+  },
+  "summary": {
+    "n": 32,
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31
+    ],
+    "candidate_side": "red",
+    "opponent": "scripted_v020",
+    "opponent_blocks_mean": 0.0,
+    "opponent_poaches_mean": 0.0,
+    "candidate_win_rate": 0.531,
+    "candidate_score_mean": 103.91,
+    "opponent_score_mean": 103.16,
+    "candidate_rp_mean": 2.406,
+    "cand_score_diff": {
+      "n": 32,
+      "mean": 0.75,
+      "lo": -10.53,
+      "hi": 12.03,
+      "se": 5.758
+    },
+    "red_mean": 103.91,
+    "blue_mean": 103.16,
+    "rp_per_match": 4.094,
+    "tips_per_match": 6.844,
+    "fouls_per_match": 0.0,
+    "stuck_per_match": 18.875,
+    "auto_points_mean": 61.06,
+    "flower_points_mean": 36.56,
+    "garden_points_mean": 1.34,
+    "win_rate": {
+      "red": 0.531,
+      "blue": 0.406,
+      "tie": 0.062
+    },
+    "match_wall_s_mean": 68.32,
+    "wall_s": 276.9
+  },
+  "matches": [
+    {
+      "seed": 0,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 72.53,
+      "time": 158.0,
+      "winner": "red",
+      "red": {
+        "score": 102,
+        "rp": 5,
+        "tips": 4,
+        "auto_points": 31,
+        "teleop_points": 71,
+        "leave_park": 16,
+        "flower_points": 5,
+        "garden_points": 1,
+        "remnant_points": 0,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 95,
+        "rp": 0,
+        "tips": 2,
+        "auto_points": 26,
+        "teleop_points": 69,
+        "leave_park": 6,
+        "flower_points": 34,
+        "garden_points": 1,
+        "remnant_points": 14,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 102,
+        "opp_score": 95,
+        "score_diff": 7,
+        "rp": 5,
+        "opp_rp": 0,
+        "win": true,
+        "tips": 4
+      },
+      "tips": 6,
+      "rp_total": 5,
+      "fouls": 0,
+      "stuck": 22
+    },
+    {
+      "seed": 1,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 71.39,
+      "time": 158.0,
+      "winner": "blue",
+      "red": {
+        "score": 55,
+        "rp": 0,
+        "tips": 1,
+        "auto_points": 26,
+        "teleop_points": 29,
+        "leave_park": 11,
+        "flower_points": 9,
+        "garden_points": 1,
+        "remnant_points": 14,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 105,
+        "rp": 3,
+        "tips": 3,
+        "auto_points": 26,
+        "teleop_points": 79,
+        "leave_park": 6,
+        "flower_points": 39,
+        "garden_points": 0,
+        "remnant_points": 0,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 55,
+        "opp_score": 105,
+        "score_diff": -50,
+        "rp": 0,
+        "opp_rp": 3,
+        "win": false,
+        "tips": 1
+      },
+      "tips": 4,
+      "rp_total": 3,
+      "fouls": 0,
+      "stuck": 29
+    },
+    {
+      "seed": 2,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 69.64,
+      "time": 158.0,
+      "winner": "blue",
+      "red": {
+        "score": 107,
+        "rp": 1,
+        "tips": 4,
+        "auto_points": 26,
+        "teleop_points": 81,
+        "leave_park": 11,
+        "flower_points": 13,
+        "garden_points": 1,
+        "remnant_points": 2,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 115,
+        "rp": 4,
+        "tips": 4,
+        "auto_points": 46,
+        "teleop_points": 69,
+        "leave_park": 6,
+        "flower_points": 27,
+        "garden_points": 2,
+        "remnant_points": 0,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 107,
+        "opp_score": 115,
+        "score_diff": -8,
+        "rp": 1,
+        "opp_rp": 4,
+        "win": false,
+        "tips": 4
+      },
+      "tips": 8,
+      "rp_total": 5,
+      "fouls": 0,
+      "stuck": 20
+    },
+    {
+      "seed": 3,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 72.56,
+      "time": 158.0,
+      "winner": "red",
+      "red": {
+        "score": 99,
+        "rp": 3,
+        "tips": 3,
+        "auto_points": 26,
+        "teleop_points": 73,
+        "leave_park": 11,
+        "flower_points": 18,
+        "garden_points": 2,
+        "remnant_points": 8,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 97,
+        "rp": 0,
+        "tips": 3,
+        "auto_points": 26,
+        "teleop_points": 71,
+        "leave_park": 11,
+        "flower_points": 26,
+        "garden_points": 0,
+        "remnant_points": 0,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 99,
+        "opp_score": 97,
+        "score_diff": 2,
+        "rp": 3,
+        "opp_rp": 0,
+        "win": true,
+        "tips": 3
+      },
+      "tips": 6,
+      "rp_total": 3,
+      "fouls": 0,
+      "stuck": 13
+    },
+    {
+      "seed": 4,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 64.22,
+      "time": 158.0,
+      "winner": "red",
+      "red": {
+        "score": 92,
+        "rp": 3,
+        "tips": 3,
+        "auto_points": 46,
+        "teleop_points": 46,
+        "leave_park": 11,
+        "flower_points": 17,
+        "garden_points": 0,
+        "remnant_points": 4,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 82,
+        "rp": 0,
+        "tips": 3,
+        "auto_points": 26,
+        "teleop_points": 56,
+        "leave_park": 6,
+        "flower_points": 16,
+        "garden_points": 0,
+        "remnant_points": 0,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 92,
+        "opp_score": 82,
+        "score_diff": 10,
+        "rp": 3,
+        "opp_rp": 0,
+        "win": true,
+        "tips": 3
+      },
+      "tips": 6,
+      "rp_total": 3,
+      "fouls": 0,
+      "stuck": 27
+    },
+    {
+      "seed": 5,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 67.81,
+      "time": 158.0,
+      "winner": "red",
+      "red": {
+        "score": 78,
+        "rp": 3,
+        "tips": 3,
+        "auto_points": 26,
+        "teleop_points": 52,
+        "leave_park": 6,
+        "flower_points": 4,
+        "garden_points": 0,
+        "remnant_points": 8,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 77,
+        "rp": 0,
+        "tips": 2,
+        "auto_points": 26,
+        "teleop_points": 51,
+        "leave_park": 11,
+        "flower_points": 18,
+        "garden_points": 0,
+        "remnant_points": 8,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 78,
+        "opp_score": 77,
+        "score_diff": 1,
+        "rp": 3,
+        "opp_rp": 0,
+        "win": true,
+        "tips": 3
+      },
+      "tips": 5,
+      "rp_total": 3,
+      "fouls": 0,
+      "stuck": 29
+    },
+    {
+      "seed": 6,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 69.96,
+      "time": 158.0,
+      "winner": "red",
+      "red": {
+        "score": 136,
+        "rp": 4,
+        "tips": 4,
+        "auto_points": 26,
+        "teleop_points": 90,
+        "leave_park": 11,
+        "flower_points": 38,
+        "garden_points": 1,
+        "remnant_points": 6,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 78,
+        "rp": 0,
+        "tips": 3,
+        "auto_points": 26,
+        "teleop_points": 52,
+        "leave_park": 6,
+        "flower_points": 4,
+        "garden_points": 0,
+        "remnant_points": 8,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 136,
+        "opp_score": 78,
+        "score_diff": 58,
+        "rp": 4,
+        "opp_rp": 0,
+        "win": true,
+        "tips": 4
+      },
+      "tips": 7,
+      "rp_total": 4,
+      "fouls": 0,
+      "stuck": 14
+    },
+    {
+      "seed": 7,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 69.29,
+      "time": 158.0,
+      "winner": "tie",
+      "red": {
+        "score": 101,
+        "rp": 2,
+        "tips": 4,
+        "auto_points": 26,
+        "teleop_points": 75,
+        "leave_park": 11,
+        "flower_points": 5,
+        "garden_points": 1,
+        "remnant_points": 4,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 101,
+        "rp": 1,
+        "tips": 3,
+        "auto_points": 46,
+        "teleop_points": 55,
+        "leave_park": 6,
+        "flower_points": 24,
+        "garden_points": 1,
+        "remnant_points": 10,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 101,
+        "opp_score": 101,
+        "score_diff": 0,
+        "rp": 2,
+        "opp_rp": 1,
+        "win": false,
+        "tips": 4
+      },
+      "tips": 7,
+      "rp_total": 3,
+      "fouls": 0,
+      "stuck": 16
+    },
+    {
+      "seed": 8,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 70.65,
+      "time": 158.0,
+      "winner": "blue",
+      "red": {
+        "score": 88,
+        "rp": 0,
+        "tips": 3,
+        "auto_points": 26,
+        "teleop_points": 62,
+        "leave_park": 11,
+        "flower_points": 5,
+        "garden_points": 0,
+        "remnant_points": 12,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 137,
+        "rp": 4,
+        "tips": 4,
+        "auto_points": 26,
+        "teleop_points": 111,
+        "leave_park": 11,
+        "flower_points": 37,
+        "garden_points": 1,
+        "remnant_points": 8,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 88,
+        "opp_score": 137,
+        "score_diff": -49,
+        "rp": 0,
+        "opp_rp": 4,
+        "win": false,
+        "tips": 3
+      },
+      "tips": 7,
+      "rp_total": 4,
+      "fouls": 0,
+      "stuck": 21
+    },
+    {
+      "seed": 9,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 71.38,
+      "time": 158.0,
+      "winner": "blue",
+      "red": {
+        "score": 117,
+        "rp": 1,
+        "tips": 5,
+        "auto_points": 26,
+        "teleop_points": 71,
+        "leave_park": 11,
+        "flower_points": 4,
+        "garden_points": 2,
+        "remnant_points": 0,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 139,
+        "rp": 4,
+        "tips": 4,
+        "auto_points": 26,
+        "teleop_points": 113,
+        "leave_park": 11,
+        "flower_points": 42,
+        "garden_points": 0,
+        "remnant_points": 6,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 117,
+        "opp_score": 139,
+        "score_diff": -22,
+        "rp": 1,
+        "opp_rp": 4,
+        "win": false,
+        "tips": 5
+      },
+      "tips": 9,
+      "rp_total": 5,
+      "fouls": 0,
+      "stuck": 16
+    },
+    {
+      "seed": 10,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 71.1,
+      "time": 158.0,
+      "winner": "red",
+      "red": {
+        "score": 86,
+        "rp": 3,
+        "tips": 3,
+        "auto_points": 26,
+        "teleop_points": 60,
+        "leave_park": 6,
+        "flower_points": 20,
+        "garden_points": 0,
+        "remnant_points": 0,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 78,
+        "rp": 0,
+        "tips": 2,
+        "auto_points": 26,
+        "teleop_points": 52,
+        "leave_park": 11,
+        "flower_points": 13,
+        "garden_points": 0,
+        "remnant_points": 14,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 86,
+        "opp_score": 78,
+        "score_diff": 8,
+        "rp": 3,
+        "opp_rp": 0,
+        "win": true,
+        "tips": 3
+      },
+      "tips": 5,
+      "rp_total": 3,
+      "fouls": 0,
+      "stuck": 24
+    },
+    {
+      "seed": 11,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 72.95,
+      "time": 158.0,
+      "winner": "red",
+      "red": {
+        "score": 106,
+        "rp": 4,
+        "tips": 4,
+        "auto_points": 46,
+        "teleop_points": 60,
+        "leave_park": 6,
+        "flower_points": 5,
+        "garden_points": 3,
+        "remnant_points": 12,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 90,
+        "rp": 0,
+        "tips": 3,
+        "auto_points": 26,
+        "teleop_points": 64,
+        "leave_park": 11,
+        "flower_points": 17,
+        "garden_points": 0,
+        "remnant_points": 2,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 106,
+        "opp_score": 90,
+        "score_diff": 16,
+        "rp": 4,
+        "opp_rp": 0,
+        "win": true,
+        "tips": 4
+      },
+      "tips": 7,
+      "rp_total": 4,
+      "fouls": 0,
+      "stuck": 13
+    },
+    {
+      "seed": 12,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 72.66,
+      "time": 158.0,
+      "winner": "blue",
+      "red": {
+        "score": 101,
+        "rp": 1,
+        "tips": 4,
+        "auto_points": 26,
+        "teleop_points": 75,
+        "leave_park": 11,
+        "flower_points": 10,
+        "garden_points": 0,
+        "remnant_points": 0,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 102,
+        "rp": 3,
+        "tips": 3,
+        "auto_points": 26,
+        "teleop_points": 76,
+        "leave_park": 11,
+        "flower_points": 21,
+        "garden_points": 0,
+        "remnant_points": 10,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 101,
+        "opp_score": 102,
+        "score_diff": -1,
+        "rp": 1,
+        "opp_rp": 3,
+        "win": false,
+        "tips": 4
+      },
+      "tips": 7,
+      "rp_total": 4,
+      "fouls": 0,
+      "stuck": 13
+    },
+    {
+      "seed": 13,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 69.26,
+      "time": 158.0,
+      "winner": "red",
+      "red": {
+        "score": 114,
+        "rp": 4,
+        "tips": 4,
+        "auto_points": 46,
+        "teleop_points": 68,
+        "leave_park": 11,
+        "flower_points": 17,
+        "garden_points": 0,
+        "remnant_points": 6,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 93,
+        "rp": 1,
+        "tips": 4,
+        "auto_points": 26,
+        "teleop_points": 67,
+        "leave_park": 6,
+        "flower_points": 5,
+        "garden_points": 0,
+        "remnant_points": 2,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 114,
+        "opp_score": 93,
+        "score_diff": 21,
+        "rp": 4,
+        "opp_rp": 1,
+        "win": true,
+        "tips": 4
+      },
+      "tips": 8,
+      "rp_total": 5,
+      "fouls": 0,
+      "stuck": 18
+    },
+    {
+      "seed": 14,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 69.54,
+      "time": 158.0,
+      "winner": "red",
+      "red": {
+        "score": 131,
+        "rp": 4,
+        "tips": 4,
+        "auto_points": 26,
+        "teleop_points": 105,
+        "leave_park": 11,
+        "flower_points": 27,
+        "garden_points": 1,
+        "remnant_points": 12,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 60,
+        "rp": 0,
+        "tips": 2,
+        "auto_points": 26,
+        "teleop_points": 34,
+        "leave_park": 6,
+        "flower_points": 4,
+        "garden_points": 0,
+        "remnant_points": 10,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 131,
+        "opp_score": 60,
+        "score_diff": 71,
+        "rp": 4,
+        "opp_rp": 0,
+        "win": true,
+        "tips": 4
+      },
+      "tips": 6,
+      "rp_total": 4,
+      "fouls": 0,
+      "stuck": 13
+    },
+    {
+      "seed": 15,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 69.68,
+      "time": 158.0,
+      "winner": "blue",
+      "red": {
+        "score": 101,
+        "rp": 1,
+        "tips": 4,
+        "auto_points": 26,
+        "teleop_points": 55,
+        "leave_park": 11,
+        "flower_points": 6,
+        "garden_points": 0,
+        "remnant_points": 4,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 150,
+        "rp": 4,
+        "tips": 5,
+        "auto_points": 46,
+        "teleop_points": 104,
+        "leave_park": 11,
+        "flower_points": 36,
+        "garden_points": 3,
+        "remnant_points": 0,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 101,
+        "opp_score": 150,
+        "score_diff": -49,
+        "rp": 1,
+        "opp_rp": 4,
+        "win": false,
+        "tips": 4
+      },
+      "tips": 9,
+      "rp_total": 5,
+      "fouls": 0,
+      "stuck": 21
+    },
+    {
+      "seed": 16,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 69.95,
+      "time": 158.0,
+      "winner": "blue",
+      "red": {
+        "score": 100,
+        "rp": 1,
+        "tips": 3,
+        "auto_points": 46,
+        "teleop_points": 54,
+        "leave_park": 16,
+        "flower_points": 18,
+        "garden_points": 2,
+        "remnant_points": 4,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 106,
+        "rp": 3,
+        "tips": 3,
+        "auto_points": 26,
+        "teleop_points": 80,
+        "leave_park": 11,
+        "flower_points": 28,
+        "garden_points": 1,
+        "remnant_points": 6,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 100,
+        "opp_score": 106,
+        "score_diff": -6,
+        "rp": 1,
+        "opp_rp": 3,
+        "win": false,
+        "tips": 3
+      },
+      "tips": 6,
+      "rp_total": 4,
+      "fouls": 0,
+      "stuck": 21
+    },
+    {
+      "seed": 17,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 65.71,
+      "time": 158.0,
+      "winner": "red",
+      "red": {
+        "score": 121,
+        "rp": 4,
+        "tips": 4,
+        "auto_points": 26,
+        "teleop_points": 95,
+        "leave_park": 11,
+        "flower_points": 25,
+        "garden_points": 1,
+        "remnant_points": 4,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 84,
+        "rp": 0,
+        "tips": 2,
+        "auto_points": 26,
+        "teleop_points": 58,
+        "leave_park": 11,
+        "flower_points": 21,
+        "garden_points": 0,
+        "remnant_points": 12,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 121,
+        "opp_score": 84,
+        "score_diff": 37,
+        "rp": 4,
+        "opp_rp": 0,
+        "win": true,
+        "tips": 4
+      },
+      "tips": 6,
+      "rp_total": 4,
+      "fouls": 0,
+      "stuck": 18
+    },
+    {
+      "seed": 18,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 66.52,
+      "time": 158.0,
+      "winner": "blue",
+      "red": {
+        "score": 122,
+        "rp": 1,
+        "tips": 5,
+        "auto_points": 46,
+        "teleop_points": 76,
+        "leave_park": 11,
+        "flower_points": 10,
+        "garden_points": 1,
+        "remnant_points": 0,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 134,
+        "rp": 4,
+        "tips": 4,
+        "auto_points": 26,
+        "teleop_points": 108,
+        "leave_park": 6,
+        "flower_points": 34,
+        "garden_points": 0,
+        "remnant_points": 14,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 122,
+        "opp_score": 134,
+        "score_diff": -12,
+        "rp": 1,
+        "opp_rp": 4,
+        "win": false,
+        "tips": 5
+      },
+      "tips": 9,
+      "rp_total": 5,
+      "fouls": 0,
+      "stuck": 12
+    },
+    {
+      "seed": 19,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 68.5,
+      "time": 158.0,
+      "winner": "red",
+      "red": {
+        "score": 113,
+        "rp": 3,
+        "tips": 3,
+        "auto_points": 26,
+        "teleop_points": 87,
+        "leave_park": 11,
+        "flower_points": 31,
+        "garden_points": 1,
+        "remnant_points": 10,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 82,
+        "rp": 0,
+        "tips": 2,
+        "auto_points": 26,
+        "teleop_points": 56,
+        "leave_park": 11,
+        "flower_points": 17,
+        "garden_points": 0,
+        "remnant_points": 14,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 113,
+        "opp_score": 82,
+        "score_diff": 31,
+        "rp": 3,
+        "opp_rp": 0,
+        "win": true,
+        "tips": 3
+      },
+      "tips": 5,
+      "rp_total": 3,
+      "fouls": 0,
+      "stuck": 15
+    },
+    {
+      "seed": 20,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 62.6,
+      "time": 158.0,
+      "winner": "red",
+      "red": {
+        "score": 140,
+        "rp": 5,
+        "tips": 5,
+        "auto_points": 26,
+        "teleop_points": 114,
+        "leave_park": 16,
+        "flower_points": 18,
+        "garden_points": 4,
+        "remnant_points": 2,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 116,
+        "rp": 1,
+        "tips": 5,
+        "auto_points": 46,
+        "teleop_points": 70,
+        "leave_park": 11,
+        "flower_points": 4,
+        "garden_points": 1,
+        "remnant_points": 0,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 140,
+        "opp_score": 116,
+        "score_diff": 24,
+        "rp": 5,
+        "opp_rp": 1,
+        "win": true,
+        "tips": 5
+      },
+      "tips": 10,
+      "rp_total": 6,
+      "fouls": 0,
+      "stuck": 23
+    },
+    {
+      "seed": 21,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 66.61,
+      "time": 158.0,
+      "winner": "blue",
+      "red": {
+        "score": 88,
+        "rp": 0,
+        "tips": 3,
+        "auto_points": 26,
+        "teleop_points": 62,
+        "leave_park": 11,
+        "flower_points": 17,
+        "garden_points": 0,
+        "remnant_points": 0,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 127,
+        "rp": 4,
+        "tips": 4,
+        "auto_points": 26,
+        "teleop_points": 101,
+        "leave_park": 11,
+        "flower_points": 25,
+        "garden_points": 1,
+        "remnant_points": 10,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 88,
+        "opp_score": 127,
+        "score_diff": -39,
+        "rp": 0,
+        "opp_rp": 4,
+        "win": false,
+        "tips": 3
+      },
+      "tips": 7,
+      "rp_total": 4,
+      "fouls": 0,
+      "stuck": 18
+    },
+    {
+      "seed": 22,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 64.44,
+      "time": 158.0,
+      "winner": "red",
+      "red": {
+        "score": 118,
+        "rp": 4,
+        "tips": 4,
+        "auto_points": 26,
+        "teleop_points": 72,
+        "leave_park": 11,
+        "flower_points": 17,
+        "garden_points": 2,
+        "remnant_points": 8,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 97,
+        "rp": 0,
+        "tips": 3,
+        "auto_points": 26,
+        "teleop_points": 71,
+        "leave_park": 11,
+        "flower_points": 18,
+        "garden_points": 0,
+        "remnant_points": 8,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 118,
+        "opp_score": 97,
+        "score_diff": 21,
+        "rp": 4,
+        "opp_rp": 0,
+        "win": true,
+        "tips": 4
+      },
+      "tips": 7,
+      "rp_total": 4,
+      "fouls": 0,
+      "stuck": 28
+    },
+    {
+      "seed": 23,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 63.07,
+      "time": 158.0,
+      "winner": "red",
+      "red": {
+        "score": 102,
+        "rp": 4,
+        "tips": 4,
+        "auto_points": 46,
+        "teleop_points": 56,
+        "leave_park": 11,
+        "flower_points": 9,
+        "garden_points": 2,
+        "remnant_points": 0,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 96,
+        "rp": 0,
+        "tips": 3,
+        "auto_points": 26,
+        "teleop_points": 70,
+        "leave_park": 6,
+        "flower_points": 22,
+        "garden_points": 0,
+        "remnant_points": 8,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 102,
+        "opp_score": 96,
+        "score_diff": 6,
+        "rp": 4,
+        "opp_rp": 0,
+        "win": true,
+        "tips": 4
+      },
+      "tips": 7,
+      "rp_total": 4,
+      "fouls": 0,
+      "stuck": 18
+    },
+    {
+      "seed": 24,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 66.61,
+      "time": 158.0,
+      "winner": "blue",
+      "red": {
+        "score": 59,
+        "rp": 0,
+        "tips": 2,
+        "auto_points": 46,
+        "teleop_points": 13,
+        "leave_park": 11,
+        "flower_points": 0,
+        "garden_points": 0,
+        "remnant_points": 8,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 100,
+        "rp": 3,
+        "tips": 3,
+        "auto_points": 26,
+        "teleop_points": 74,
+        "leave_park": 6,
+        "flower_points": 33,
+        "garden_points": 1,
+        "remnant_points": 0,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 59,
+        "opp_score": 100,
+        "score_diff": -41,
+        "rp": 0,
+        "opp_rp": 3,
+        "win": false,
+        "tips": 2
+      },
+      "tips": 5,
+      "rp_total": 3,
+      "fouls": 0,
+      "stuck": 24
+    },
+    {
+      "seed": 25,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 67.47,
+      "time": 158.0,
+      "winner": "blue",
+      "red": {
+        "score": 85,
+        "rp": 0,
+        "tips": 3,
+        "auto_points": 26,
+        "teleop_points": 59,
+        "leave_park": 11,
+        "flower_points": 8,
+        "garden_points": 0,
+        "remnant_points": 6,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 144,
+        "rp": 5,
+        "tips": 4,
+        "auto_points": 26,
+        "teleop_points": 98,
+        "leave_park": 16,
+        "flower_points": 34,
+        "garden_points": 0,
+        "remnant_points": 14,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 85,
+        "opp_score": 144,
+        "score_diff": -59,
+        "rp": 0,
+        "opp_rp": 5,
+        "win": false,
+        "tips": 3
+      },
+      "tips": 7,
+      "rp_total": 5,
+      "fouls": 0,
+      "stuck": 11
+    },
+    {
+      "seed": 26,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 67.17,
+      "time": 158.0,
+      "winner": "red",
+      "red": {
+        "score": 110,
+        "rp": 4,
+        "tips": 4,
+        "auto_points": 26,
+        "teleop_points": 84,
+        "leave_park": 6,
+        "flower_points": 15,
+        "garden_points": 1,
+        "remnant_points": 8,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 63,
+        "rp": 0,
+        "tips": 1,
+        "auto_points": 6,
+        "teleop_points": 57,
+        "leave_park": 11,
+        "flower_points": 18,
+        "garden_points": 0,
+        "remnant_points": 14,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 110,
+        "opp_score": 63,
+        "score_diff": 47,
+        "rp": 4,
+        "opp_rp": 0,
+        "win": true,
+        "tips": 4
+      },
+      "tips": 5,
+      "rp_total": 4,
+      "fouls": 0,
+      "stuck": 20
+    },
+    {
+      "seed": 27,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 67.12,
+      "time": 158.0,
+      "winner": "blue",
+      "red": {
+        "score": 110,
+        "rp": 1,
+        "tips": 4,
+        "auto_points": 26,
+        "teleop_points": 84,
+        "leave_park": 6,
+        "flower_points": 16,
+        "garden_points": 0,
+        "remnant_points": 8,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 131,
+        "rp": 4,
+        "tips": 4,
+        "auto_points": 46,
+        "teleop_points": 85,
+        "leave_park": 11,
+        "flower_points": 28,
+        "garden_points": 0,
+        "remnant_points": 12,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 110,
+        "opp_score": 131,
+        "score_diff": -21,
+        "rp": 1,
+        "opp_rp": 4,
+        "win": false,
+        "tips": 4
+      },
+      "tips": 8,
+      "rp_total": 5,
+      "fouls": 0,
+      "stuck": 19
+    },
+    {
+      "seed": 28,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 67.91,
+      "time": 158.0,
+      "winner": "red",
+      "red": {
+        "score": 110,
+        "rp": 4,
+        "tips": 4,
+        "auto_points": 46,
+        "teleop_points": 64,
+        "leave_park": 11,
+        "flower_points": 18,
+        "garden_points": 1,
+        "remnant_points": 0,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 95,
+        "rp": 0,
+        "tips": 3,
+        "auto_points": 26,
+        "teleop_points": 69,
+        "leave_park": 6,
+        "flower_points": 22,
+        "garden_points": 1,
+        "remnant_points": 6,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 110,
+        "opp_score": 95,
+        "score_diff": 15,
+        "rp": 4,
+        "opp_rp": 0,
+        "win": true,
+        "tips": 4
+      },
+      "tips": 7,
+      "rp_total": 4,
+      "fouls": 0,
+      "stuck": 18
+    },
+    {
+      "seed": 29,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 66.18,
+      "time": 158.0,
+      "winner": "tie",
+      "red": {
+        "score": 109,
+        "rp": 2,
+        "tips": 4,
+        "auto_points": 26,
+        "teleop_points": 63,
+        "leave_park": 6,
+        "flower_points": 19,
+        "garden_points": 0,
+        "remnant_points": 4,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 109,
+        "rp": 2,
+        "tips": 4,
+        "auto_points": 26,
+        "teleop_points": 83,
+        "leave_park": 11,
+        "flower_points": 10,
+        "garden_points": 0,
+        "remnant_points": 8,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 109,
+        "opp_score": 109,
+        "score_diff": 0,
+        "rp": 2,
+        "opp_rp": 2,
+        "win": false,
+        "tips": 4
+      },
+      "tips": 8,
+      "rp_total": 4,
+      "fouls": 0,
+      "stuck": 17
+    },
+    {
+      "seed": 30,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 65.36,
+      "time": 158.0,
+      "winner": "blue",
+      "red": {
+        "score": 76,
+        "rp": 0,
+        "tips": 3,
+        "auto_points": 31,
+        "teleop_points": 45,
+        "leave_park": 11,
+        "flower_points": 4,
+        "garden_points": 1,
+        "remnant_points": 0,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 109,
+        "rp": 3,
+        "tips": 3,
+        "auto_points": 26,
+        "teleop_points": 83,
+        "leave_park": 11,
+        "flower_points": 38,
+        "garden_points": 0,
+        "remnant_points": 0,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 76,
+        "opp_score": 109,
+        "score_diff": -33,
+        "rp": 0,
+        "opp_rp": 3,
+        "win": false,
+        "tips": 3
+      },
+      "tips": 6,
+      "rp_total": 3,
+      "fouls": 0,
+      "stuck": 23
+    },
+    {
+      "seed": 31,
+      "params": {
+        "carry_limit": 4,
+        "farm_timeout_s": 40.0,
+        "force_attack_remaining_s": 20.0,
+        "park_remaining_s": 10.0,
+        "garden_remaining_s": 12.0,
+        "garden_max_total": 8,
+        "flower_reach_m": 0.75,
+        "roam_red": [
+          -1.1,
+          -1.2
+        ],
+        "roam_blue": [
+          1.1,
+          -1.2
+        ]
+      },
+      "candidate_side": "red",
+      "opponent": "scripted_v020",
+      "opponent_state": null,
+      "wall_s": 66.28,
+      "time": 158.0,
+      "winner": "red",
+      "red": {
+        "score": 148,
+        "rp": 5,
+        "tips": 5,
+        "auto_points": 46,
+        "teleop_points": 102,
+        "leave_park": 16,
+        "flower_points": 23,
+        "garden_points": 1,
+        "remnant_points": 8,
+        "fouls": 0
+      },
+      "blue": {
+        "score": 109,
+        "rp": 1,
+        "tips": 4,
+        "auto_points": 46,
+        "teleop_points": 63,
+        "leave_park": 11,
+        "flower_points": 4,
+        "garden_points": 0,
+        "remnant_points": 14,
+        "fouls": 0
+      },
+      "cand": {
+        "score": 148,
+        "opp_score": 109,
+        "score_diff": 39,
+        "rp": 5,
+        "opp_rp": 1,
+        "win": true,
+        "tips": 5
+      },
+      "tips": 9,
+      "rp_total": 6,
+      "fouls": 0,
+      "stuck": 10
+    }
+  ]
+}

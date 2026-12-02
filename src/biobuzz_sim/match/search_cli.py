@@ -18,16 +18,16 @@ from .search import save_result, search, validate_holdout
 
 def main(argv: Optional[list] = None) -> int:
     ap = argparse.ArgumentParser(description="BIOBUZZ 参数搜索（P3）")
-    ap.add_argument("--candidates", type=int, default=8, help="随机采样组数")
-    ap.add_argument("--seeds", type=int, default=4,
+    ap.add_argument("--candidates", type=int, default=4, help="随机采样组数")
+    ap.add_argument("--seeds", type=int, default=16,
                     help="每次评估用几个种子（训练种子，从 --seed 起）")
     ap.add_argument("--seed", type=int, default=0, help="训练种子起点")
-    ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--side", choices=["red", "blue"], default="red",
                     help="候选控制哪一边（单边替换）")
     ap.add_argument("--hill-rounds", type=int, default=1)
     ap.add_argument("--hill-top", type=int, default=2)
-    ap.add_argument("--max-evals", type=int, default=14,
+    ap.add_argument("--max-evals", type=int, default=6,
                     help="全局评估预算（每次评估很贵，默认 14）")
     ap.add_argument("--search-seed", type=int, default=0)
     ap.add_argument("--out", default=None, help="结果 JSON")

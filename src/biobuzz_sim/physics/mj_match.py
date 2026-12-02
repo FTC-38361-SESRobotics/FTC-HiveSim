@@ -124,8 +124,13 @@ class MjMatch:
                             "start": math.radians(30.0),
                             "end": math.radians(30.0),
                             "rest": math.radians(30.0),
-                            "cooldown": 0.0}
+                            "cooldown": 0.0,
+                            "scan_t": 0.0,
+                            "up_before": None, "up_end": None}
                         for a in ("red", "blue")}
+        self._hive_b: Dict[str, np.ndarray] = {}
+        self._hive_p: Dict[str, np.ndarray] = {}
+        self._hive_orient: Dict[str, np.ndarray] = {}
         # 翻转判据：上格内球的**总质量**达到阈值（手册 9.6「enough POLLEN or NECTAR」）。
         # 阈值默认 = 8 × pollen 质量（0.1992 kg），所以：
         #   8 POLLEN（8×24.9 g=199.2 g）刚好触发；4 NECTAR（165 g）不够，5 NECTAR（207 g）触发。
@@ -268,8 +273,13 @@ class MjMatch:
             if alliance == "blue":
                 by = -by
                 orient = ' euler="0 0 3.141592653589793"'
+                r_body = np.diag([-1.0, -1.0, 1.0])
             else:
                 orient = ""
+                r_body = np.eye(3)
+            self._hive_b[alliance] = np.array([bx, by, bz])
+            self._hive_p[alliance] = np.array([0.0, p_y, p_z])
+            self._hive_orient[alliance] = r_body
             parts.append(f'    <body name="hive_{alliance}" '
                          f'pos="{_f(bx)} {_f(by)} {_f(bz)}"{orient}>')
             parts.append(f'      <joint name="hive_{alliance}_hinge" type="hinge" axis="1 0 0" '
@@ -658,10 +668,17 @@ class MjMatch:
         for alliance in ("red", "blue"):
             x0, x1, y0, y1 = _rules.GARDEN[alliance]
             y = 0.5 * (y0 + y1)
-            base = x0 + 0.09
+            # 180° 对称（2026-12-02 修）：红方从西边（x0+0.09）往东摆，
+            # 蓝方必须从东边（x1−0.09）往西摆，否则蓝方的球整体偏内 0.2–0.4 m。
+            if alliance == "red":
+                base = x0 + 0.09
+                step = 1.0
+            else:
+                base = x1 - 0.09
+                step = -1.0
             for k in range(4):
-                specs.append(("POLLEN", (base + k * (ball_dia + 0.005), y, 0.08),
-                              pr, pm))
+                specs.append(("POLLEN", (base + k * step * (ball_dia + 0.005),
+                                         y, 0.08), pr, pm))
         # preload（4 台 × 4）：先在机器人上方生成，build 时标记为“已携带”
         for key, alliance, idx_ in (("A", "red", 0), ("B", "red", 1),
                                     ("C", "blue", 0), ("D", "blue", 1)):
@@ -674,7 +691,10 @@ class MjMatch:
                 specs.append(("POLLEN", (base_x + k * (ball_dia + 0.005),
                                          y_in * INCH, 0.45), pr, pm))
             self._preload_idx[key] = ids
-        # CELL nectar（每格 3）：开局放在**静置姿态下更高的那个 CELL**里
+        # CELL nectar（每格 3）：开局放在**静置姿态下更高的那个 CELL**里。
+        # 2026-12-02 修：蓝方 HIVE 已绕 z 转 180°，但这里按旧坐标直接算世界 y，
+        # 导致蓝方的 3 个 NECTAR 落在**下格**而不是上格 —— 红方上格开局 124 g
+        # （4 个花粉就能翻），蓝方 0 g（要 8 个花粉）。y 必须对蓝方取反。
         cell_floor_z = cell_geometry.FLOOR_Z + nr   # nectar 球底不低于篮底
         for alliance, sign in (("red", -1), ("blue", +1)):
             hp = cfg.hive
@@ -684,6 +704,7 @@ class MjMatch:
             # 选世界 z 更高的那个 CELL（静置下朝上的那个）
             y_centers = [cell_geometry.cell_center_y(0), cell_geometry.cell_center_y(1)]
             yoff = y_centers[1] if s * y_centers[1] >= s * y_centers[0] else y_centers[0]
+            yflip = -1.0 if alliance == "blue" else 1.0
             ball_dia = 2.0 * nr
             gap = 0.004
             base_x = -1.0 * (ball_dia + gap)   # 3 球居中，x ∈ [-dia-gap, 0, +dia+gap]
@@ -691,15 +712,18 @@ class MjMatch:
                 lx = base_x + k * (ball_dia + gap)
                 ly = yoff
                 lz = cell_floor_z
-                wy = c * ly - s * lz
+                wy = yflip * (c * ly - s * lz)
                 wz = s * ly + c * lz
                 specs.append((f"NECTAR_{alliance}",
                               (cx + lx, wy, hp.pivot_height_m + wz), nr, nm))
-        # AREA nectar（每方 5）
+        # AREA nectar（每方 5）。180° 对称：红西南、蓝东北。
+        # 之前蓝方也放在 y=-40 in（东南），是 180° 修正前的遗留坐标。
         for alliance, sign in (("red", -1), ("blue", +1)):
+            area_y = -40 * INCH if alliance == "red" else +40 * INCH
             for k in range(5):
                 specs.append((f"NECTAR_{alliance}",
-                              (sign * 52 * INCH + (k - 2) * 0.09, -40 * INCH, 0.08), nr, nm))
+                              (sign * 52 * INCH + (k - 2) * 0.09, area_y, 0.08),
+                              nr, nm))
         return specs
 
     # -----------------------------------------------------------------
@@ -708,10 +732,42 @@ class MjMatch:
     def _hive_angle(self, alliance: str) -> float:
         return float(self.data.qpos[self.hive_joint_q[alliance]])
 
+    def _effective_hinge_angle(self, alliance: str) -> float:
+        """翻转动画期间的「等效静止角」= 翻完后的 rest 角。
+
+        这是 2026-12-02 修的坑：动画进行中两个 CELL 在 z 上交叉，
+        `up_cell_index` 会在半空换边，站位/格口每 tick 抖动 ±1 cm，
+        执行器每次重置 A* 规划，第二台车半天挪不到站位。
+        翻转期间一律按「翻完后的姿态」回答几何问题：
+        站位、格口、瞄准点在动画一开场就定格在新位置，车反而能提前到位。
+
+        静止期用锁存的 `rest` 角而不是读 qpos：hinge 是有阻尼的真实关节，
+        两次写入之间会被 MuJoCo 积分出 ~1e-6 的漂移，足以让取整后的站位
+        在毫米边界上反复横跳。用 rest 就没有任何漂移。
+        """
+        st = self.tipping[alliance]
+        if st["state"] == "tipping" and st["end"] is not None:
+            return float(st["end"])
+        return float(st["rest"])
+
+    def _hinge_rot(self, alliance: str) -> np.ndarray:
+        """世界系下的 HIVE 旋转：R_body · Rx(θ_eff)。"""
+        a = self._effective_hinge_angle(alliance)
+        c, s = math.cos(a), math.sin(a)
+        rx = np.array([[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]])
+        return self._hive_orient[alliance] @ rx
+
+    def _hive_frame(self, alliance: str):
+        """(origin, R)：铰链固定在 pivot，body 绕它旋转。"""
+        b = self._hive_b[alliance]
+        p = self._hive_p[alliance]
+        r_body = self._hive_orient[alliance]
+        rot = self._hinge_rot(alliance)
+        pos = b + r_body @ p - rot @ p
+        return pos, rot
+
     def _cell_world_centers(self, alliance: str) -> List[np.ndarray]:
-        b = self.hive_body[alliance]
-        pos = self.data.xpos[b].copy()
-        rot = self.data.xmat[b].reshape(3, 3)
+        pos, rot = self._hive_frame(alliance)
         out = []
         for idx in (0, 1):
             c = np.array([0.0, cell_geometry.cell_center_y(idx),
@@ -720,8 +776,22 @@ class MjMatch:
         return out
 
     def up_cell_index(self, alliance: str) -> int:
+        st = self.tipping[alliance]
+        if st["state"] == "tipping" and st["up_end"] is not None:
+            return int(st["up_end"])
         z = [c[2] for c in self._cell_world_centers(alliance)]
         return 0 if z[0] >= z[1] else 1
+
+    def mouth_world_point(self, alliance: str, idx: int) -> np.ndarray:
+        pos, rot = self._hive_frame(alliance)
+        local = np.array(cell_geometry.mouth_point_local(idx))
+        return pos + rot @ local
+
+    def mouth_dir_world(self, alliance: str, idx: int) -> np.ndarray:
+        rot = self._hinge_rot(alliance)
+        axis = rot @ np.array([0.0, float(cell_geometry.mouth_dir(idx)), 0.0])
+        n = float(np.linalg.norm(axis))
+        return axis / n if n > 1e-9 else axis
 
     def _inside_cell(self, alliance: str, ball_body: int, idx: int,
                      margin: float = 0.02, strict: bool = False) -> bool:
@@ -1193,11 +1263,17 @@ class MjMatch:
             if self._inside_cell(alliance, b, up, strict=True):
                 load_kg += float(rec.get("mass", 0.0))
         if load_kg >= self.tip_mass_kg - 1e-9:
+            # 先按「当前姿态」记下正在受载的上格，再切换状态：
+            # state 一旦变成 tipping，_effective_hinge_angle 会切到翻完后的角度，
+            # 之后算出来的就是新上格了，顺序不能反。
+            up_before = self.up_cell_index(alliance)
             st["state"] = "tipping"
             st["timer"] = 0.0
             st["scan_t"] = 0.0
             st["start"] = float(self.data.qpos[qa])
             st["end"] = -st["rest"]          # 翻到对称的另一侧
+            st["up_before"] = up_before
+            st["up_end"] = 1 - int(up_before)
 
     # -----------------------------------------------------------------
     def _volunteer_update(self, dt: float) -> None:

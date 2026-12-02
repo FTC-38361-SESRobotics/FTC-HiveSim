@@ -88,11 +88,18 @@ def test_score_summary_zero_when_identical():
     assert score_summary(s, s) == pytest.approx(0.0)
 
 
-def test_score_rewards_score_diff_and_rp():
+def test_score_rewards_score_diff_only():
     base = _sum(0.0, 4.0)
     better = _sum(10.0, 4.5)
     obj = score_summary(better, base)
-    assert obj == pytest.approx(0.1 * 10.0 + 1.0 * 0.5)
+    assert obj == pytest.approx(10.0)          # RP 不再参与打分
+
+
+def test_score_ignores_rp_noise():
+    """RP 是离散噪声源：候选 RP 掉 1 分、分差不变 → 目标不变。"""
+    base = _sum(0.0, 4.0)
+    same_diff = _sum(0.0, 2.0)
+    assert score_summary(same_diff, base) == pytest.approx(0.0)
 
 
 def test_score_penalises_fouls_and_stuck():
@@ -105,4 +112,5 @@ def test_score_penalises_fouls_and_stuck():
 
 def test_score_weights():
     from biobuzz_sim.match.search import WEIGHTS
-    assert WEIGHTS["rp"] > WEIGHTS["score"]      # RP 才是排名给分的东西
+    assert WEIGHTS["score"] == 1.0
+    assert WEIGHTS["rp"] == 0.0            # 2026-12-02：RP 噪声太大，不再参与

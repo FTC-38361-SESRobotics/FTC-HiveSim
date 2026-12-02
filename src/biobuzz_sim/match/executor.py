@@ -14,7 +14,6 @@ from typing import Dict, Optional, Tuple
 
 import numpy as np
 
-from biobuzz_sim.physics import cell_geometry
 from biobuzz_sim.physics.nav import pure_pursuit
 
 from . import rules
@@ -231,19 +230,13 @@ class RobotExecutor:
     def _mouth_world(self) -> np.ndarray:
         w = self.world
         up = w.up_cell_index(self.alliance)
-        hive = w.hive_body[self.alliance]
-        rot = w.data.xmat[hive].reshape(3, 3)
-        local = np.array(cell_geometry.mouth_point_local(up))
-        return w.data.xpos[hive] + rot @ local
+        return w.mouth_world_point(self.alliance, up)
 
     def _aim_point(self) -> np.ndarray:
         """格口中心往里 5 cm、压低 4 cm —— 球以向下姿态落进格子。"""
         w = self.world
         up = w.up_cell_index(self.alliance)
-        hive = w.hive_body[self.alliance]
-        rot = w.data.xmat[hive].reshape(3, 3)
-        axis = rot @ np.array([0.0, float(cell_geometry.mouth_dir(up)), 0.0])
-        axis = axis / (np.linalg.norm(axis) + 1e-9)
+        axis = w.mouth_dir_world(self.alliance, up)
         return self._mouth_world() - axis * 0.05
 
     def _aim_error(self) -> float:
@@ -270,6 +263,31 @@ class RobotExecutor:
         return None
 
     # ------------------------------------------------ 运动
+    def _other_robot_cells(self):
+        """其它机器人的占位栅格（A* 避开它们）。
+
+        2026-12-02 修的坑：A* 只看静态占用图，不知道队友/对手在哪。
+        两台车同去发射区时，后面的车会直直开进前车的车身 → 被挡板顶住 →
+        触发 0.7 s 倒车恢复 → 反复重规划，十秒都到不了站位。
+        之前是靠「站位每 tick 抖动 ±1 cm」让路径碰巧每次不同才混过去的，
+        站位修稳定之后这个缺陷就暴露了。现在把其它车体半径内的格子
+        临时标成障碍，A* 会自己绕开。
+        """
+        w = self.world
+        cells = set()
+        r_clear = 0.28        # 挡板外沿 0.2286 m + 余量
+        for key, other in w.robots.items():
+            if key == self.key:
+                continue
+            p = w.data.xpos[other.body]
+            i0, j0 = w.occ.to_cell(p[0] - r_clear, p[1] - r_clear)
+            i1, j1 = w.occ.to_cell(p[0] + r_clear, p[1] + r_clear)
+            n = w.occ.n
+            for i in range(max(0, i0), min(n, i1 + 1)):
+                for j in range(max(0, j0), min(n, j1 + 1)):
+                    cells.add((i, j))
+        return cells
+
     def _drive_to(self, target: Tuple[float, float], dt: float) -> None:
         w, r = self.world, self.robot
         pos = w.data.xpos[r.body]
@@ -283,7 +301,7 @@ class RobotExecutor:
         changed = (self.goal is None
                    or math.hypot(target[0] - self.goal[0], target[1] - self.goal[1]) > 0.25)
         if changed or self.replan_t <= 0 or not self.path:
-            path = w.occ.astar(p2, target)
+            path = w.occ.astar(p2, target, extra_blocked=self._other_robot_cells())
             # 不做平滑：平滑会切角穿过 HIVE 框架/花，机器人顶住框架后反复倒车；
             # A* 原始路径都落在空闲栅格上，纯跟踪走折线虽然慢一点，但不会卡死。
             self.path = list(path) if path else [target]

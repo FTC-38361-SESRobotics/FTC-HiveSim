@@ -38,7 +38,11 @@ SEARCH_SPACE: Dict[str, Tuple[float, float, float, bool]] = {
     "flower_reach_m": (0.50, 1.20, 0.10, False),
 }
 
-WEIGHTS = {"score": 0.1, "rp": 1.0, "fouls": 1.0, "stuck": 0.1}
+WEIGHTS = {"score": 1.0, "rp": 0.0, "fouls": 1.0, "stuck": 0.1}
+# 2026-12-02：目标只保留「配对分差」。
+# 之前 RP 权重 1.0、分差 0.1，两轮搜索都被 RP 的小样本噪声主导
+# （训练集分差明明是负的，RP 一抖目标就转正），留出集全部显著更差。
+# RP 是离散跳跃量，在 6–16 个种子上方差远大于分差，不该参与打分。
 
 
 # ---------------------------------------------------------------- 采样
@@ -99,13 +103,11 @@ def valid(params: dict) -> bool:
 
 # ---------------------------------------------------------------- 目标
 def score_summary(summary: dict, base_summary: dict) -> float:
-    """候选相对基线的目标值，越大越好。"""
+    """候选相对基线的目标值，越大越好。只信配对分差（连续、方差小）。"""
     diff = summary.get("cand_score_diff", {}).get("mean") or 0.0
-    rp = (summary.get("candidate_rp_mean", 0.0)
-          - base_summary.get("candidate_rp_mean", 0.0))
     fouls = summary.get("fouls_per_match", 0.0) - base_summary.get("fouls_per_match", 0.0)
     stuck = summary.get("stuck_per_match", 0.0) - base_summary.get("stuck_per_match", 0.0)
-    return round(WEIGHTS["score"] * diff + WEIGHTS["rp"] * rp
+    return round(WEIGHTS["score"] * diff
                  - WEIGHTS["fouls"] * fouls - WEIGHTS["stuck"] * stuck, 4)
 
 
@@ -116,10 +118,10 @@ def eval_params(params: dict, seed0: int, n: int, jobs: int,
     return payload["summary"]
 
 
-def search(candidates: int = 8, seeds: int = 4, jobs: int = 4,
+def search(candidates: int = 4, seeds: int = 16, jobs: int = 8,
            seed0: int = 0, side: str = "red",
            hill_rounds: int = 1, hill_top: int = 2,
-           max_evals: int = 14, search_seed: int = 0, log=print) -> dict:
+           max_evals: int = 6, search_seed: int = 0, log=print) -> dict:
     """粗随机搜索 → 局部爬山；返回历史、基线、最佳参数。
 
     每次评估要跑 `seeds` 场仿真，很贵，所以有全局预算 `max_evals`：

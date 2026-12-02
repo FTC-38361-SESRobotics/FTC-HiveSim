@@ -20,7 +20,7 @@ import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, List, Optional, Sequence, Tuple
+from typing import Iterable, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
@@ -147,14 +147,32 @@ class OccupancyMap:
 
     # ---------------- A*
     def astar(self, start: Tuple[float, float], goal: Tuple[float, float],
-              max_expand: int = 200000) -> Optional[List[Tuple[float, float]]]:
+              max_expand: int = 200000,
+              extra_blocked: Optional[Set[Tuple[int, int]]] = None
+              ) -> Optional[List[Tuple[float, float]]]:
         s = self.nearest_free(*start)
         g = self.nearest_free(*goal)
         if s is None or g is None:
             return None
+        blocked_extra = extra_blocked or set()
         si, sj = self.to_cell(*s)
         gi, gj = self.to_cell(*g)
         n = self.n
+        # 目标格恰好在临时障碍里（比如两台车抢同一朵花）：就近挪一格，
+        # 否则 A* 永远到不了终点，调用方会退回直线硬开。
+        if (gi, gj) in blocked_extra:
+            best, bd = None, 1e9
+            for di in range(-4, 5):
+                for dj in range(-4, 5):
+                    ni, nj = gi + di, gj + dj
+                    if (0 <= ni < n and 0 <= nj < n
+                            and not self.blocked[ni, nj]
+                            and (ni, nj) not in blocked_extra):
+                        d = di * di + dj * dj
+                        if d < bd:
+                            bd, best = d, (ni, nj)
+            if best is not None:
+                gi, gj = best
         openq = [(0.0, si, sj)]
         came = {}
         cost = {(si, sj): 0.0}
@@ -173,7 +191,8 @@ class OccupancyMap:
             expanded += 1
             for di, dj, w in dirs:
                 ni, nj = i + di, j + dj
-                if not (0 <= ni < n and 0 <= nj < n) or self.blocked[ni, nj]:
+                if not (0 <= ni < n and 0 <= nj < n) or self.blocked[ni, nj] \
+                        or (ni, nj) in blocked_extra:
                     continue
                 nc = cost[(i, j)] + w
                 if nc < cost.get((ni, nj), 1e18):

@@ -7,7 +7,6 @@ from typing import Dict, Optional
 
 import numpy as np
 
-from biobuzz_sim.physics import cell_geometry
 from biobuzz_sim.physics.mj_match import MjMatch
 
 from .actions import Action
@@ -74,6 +73,12 @@ class MatchRunner:
     # -----------------------------------------------------------------
     def _control(self, dt: float) -> None:
         if self.finished:
+            return
+        if self.clock.phase == "TRANSITION":
+            # 换场 8 s（手册 §10）：机器人静止，策略不下发、驱动力清零。
+            for ex in self.executors.values():
+                ex.set_action(Action())
+            self.world.data.xfrc_applied[:] = 0.0
             return
         self._policy_accum += dt
         if self._policy_accum >= POLICY_DT - 1e-9:
@@ -238,11 +243,16 @@ class MatchRunner:
                 if w._inside_cell(alliance, bid, up, strict=True):
                     load += float(rec["mass"])
             hive = w.hive_body[alliance]
-            rot = w.data.xmat[hive].reshape(3, 3)
-            mouth = w.data.xpos[hive] + rot @ np.array(
-                cell_geometry.mouth_point_local(up))
+            mouth = w.mouth_world_point(alliance, up)
             s0 = w._pick_stance(alliance, cell, prefer_dx=-0.32)
             s1 = w._pick_stance(alliance, cell, prefer_dx=+0.32)
+            if alliance == "blue":
+                # 180° 对称修正（2026-12-02）：prefer_dx=−0.32 的站位旋转后
+                # 对应蓝方的 prefer_dx=+0.32。蓝方车序 C/D 与红方 A/B 镜像，
+                # 所以蓝方必须交换两个站位，C 才拿到「外侧」那条干净路径；
+                # 否则蓝队第一台车要穿蜂箱绕行，红队第一台车却一路畅通，
+                # AUTO 阶段红队每场早翻 ~2 s。
+                s0, s1 = s1, s0
             if math.hypot(s0[0] - s1[0], s0[1] - s1[1]) < 0.25:
                 s1 = (s0[0] + 0.5, s0[1])
             hives[alliance] = HiveObs(
