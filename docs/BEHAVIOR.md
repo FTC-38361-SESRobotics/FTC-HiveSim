@@ -224,7 +224,6 @@ python tools/behavior_sweep.py --n 16 --seed 0 --jobs 8
 ---
 
 ## 7. 实现要点
-
 - `match/behavior.py`：`BehaviorParams`（可 JSON 序列化 + 校验）
 - `match/policies.py`：`ScriptedPolicy(behavior=...)`，三个决策点读参数
 - `match/eval.py`：`build_policies(..., behavior=)` 只作用于候选方
@@ -236,3 +235,43 @@ python tools/behavior_sweep.py --n 16 --seed 0 --jobs 8
 `wait_for_partner`（等队友到位再射，已定义但未接线）、
 进攻/农场的模式切换阈值本身（在 `PolicyParams` 里）、
 花/花园的收益权衡（在 `utility.py` 里）。
+
+---
+
+## 8. 干净环境重测（2026-12-03，v0.4.0 之后）
+
+v0.4.0 修掉了球可见性 bug（整场 25–35 个球不可见、78% 的时间策略看不到
+任何可捡球）。**此前所有搜索结论都作废** —— 它们是在坏环境里取得的。
+这是第一次在干净环境里重测。
+
+### 8.1 12 组合粗筛（n=12，seed 0–11，红蓝同参数）
+
+| 行为 | 均分 | 相对基线 | tip | 
+|---|---|---|---|
+| **`any_any｜any｜nearest`（基线）** | **147.5** | **+0.0** | 10.08 |
+| `any_any｜any｜hive_side` | 137.1 | −10.4 | 9.58 |
+| `any_any｜any｜enemy_first` | 126.0 | −21.5 | 8.50 |
+| `feeder_finisher｜any｜nearest` | 107.5 | −40.0 | 7.08 |
+| `feeder_finisher｜any｜hive_side` | 115.4 | −32.1 | 7.17 |
+| `finisher_feeder｜any｜nearest` | 97.3 | −50.2 | 6.08 |
+| `finisher_finisher｜any｜*` | 66.8 | −80.8 | 3.83 |
+
+**结论：基线就是 12 个组合里最好的，其余全部更差。**
+
+原因很清楚：**角色分工把两台车变成一台**。
+`feeder_finisher` 让一台只攒球、一台只投篮 —— 装球的车从两台减到一台，
+翻转率直接腰斩（10.08 → 7.08 tips）。`finisher_finisher` 更是灾难（3.83）。
+
+### 8.2 这意味着什么
+
+1. 「谁负责什么」这个维度**已经是最优**，不必再搜。
+2. 之前四轮搜索失败，一部分确因环境有 bug；但即使环境修好，
+   **行为层也没有免费午餐** —— 现有结构在这个维度上已经合理。
+3. 真正的剩余空间在**效率**，不在**分工**：
+   `shoot_move` 32.6%（跑去投篮）+ 在去捡球路上 21.1%，
+   而真正得分的动作只占 2.0%。
+
+### 8.3 对新不对称的影响
+
+粗筛里基线红方胜率 75%（两侧同参数），与 v0.4.0 后测到的
+红方 +10.78 一致 —— 说明那个不对称与行为参数无关，是别的原因。
