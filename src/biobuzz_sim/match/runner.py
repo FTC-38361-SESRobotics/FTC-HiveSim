@@ -269,8 +269,13 @@ class MatchRunner:
                 continue
             p = w.data.xpos[bid]
             # 机器人到不了的球不进观测：在 CELL 里的（花蜜开局/翻完没倒出的）、
-            # 落在障碍栅格里的。否则 AI 会一直站在 HIVE 底下够一个够不到的球。
-            if not w.occ.free(float(p[0]), float(p[1])):
+            # 以及远离任何空闲格的（花筒内部）。
+            # 2026-12-03 修：这里原来用 occ.free（格子必须本身空闲），
+            # 把贴着 HIVE 倒下、或落在花园边上的球整批过滤掉 ——
+            # 实测开局 40 个自由球只有 2 个可见，25–35 个长期不可见，
+            # 球经济因此崩塌（策略 78% 的时间看不到任何可捡球）。
+            # 正确判据是「吸球半径内有没有空闲格」。
+            if not w.occ.reach(float(p[0]), float(p[1]), 0.38):
                 continue
             if any(w._inside_cell(a, bid, idx)
                    for a in ("red", "blue") for idx in (0, 1)):

@@ -130,6 +130,51 @@ class OccupancyMap:
             return False
         return not self.blocked[i, j]
 
+    def reach(self, x: float, y: float, r: float) -> bool:
+        """(x,y) 是否在某个空闲格的半径 r 内 —— 即「车能开过去够到」。
+
+        2026-12-03 修：球只要**落在空闲格上**才算可见，导致贴着 HIVE 倒下、
+        或者落在花园边上的球被整批过滤掉。实测开局 40 个自由球里只有 2 个
+        可见、25–35 个长期卡在「障碍栅格」里谁都看不见，球经济因此崩塌。
+
+        正确判据是「够不够得到」而不是「格子空不空闲」：车停在相邻空闲格、
+        伸到半径 r 内就能吸到。花筒里的球仍然会被排除，因为花基周围
+        一整片都是障碍，最近的空闲格远在半径之外。
+        """
+        mask = self._reach_mask(r)
+        i, j = self.to_cell(x, y)
+        if not (0 <= i < self.n and 0 <= j < self.n):
+            return False
+        return bool(mask[i, j])
+
+    def _reach_mask(self, r: float):
+        """把空闲格按半径 r 膨胀；按 r 缓存，避免每帧重算。"""
+        cache = getattr(self, "_reach_cache", None)
+        if cache is not None and cache[0] == r:
+            return cache[1]
+        k = int(math.ceil(r / self.cell))
+        free = ~self.blocked
+        mask = np.array(free, dtype=bool)
+        # 平方距离窗口，避免开方
+        lim = (k * self.cell) ** 2
+        for di in range(-k, k + 1):
+            for dj in range(-k, k + 1):
+                if di * di + dj * dj > (k * k):
+                    continue
+                if (di * self.cell) ** 2 + (dj * self.cell) ** 2 > lim:
+                    continue
+                if di == 0 and dj == 0:
+                    continue
+                # 平移 free 后按位或
+                si0, si1 = max(0, di), self.n + min(0, di)
+                sj0, sj1 = max(0, dj), self.n + min(0, dj)
+                if si0 >= si1 or sj0 >= sj1:
+                    continue
+                mask[si0:si1, sj0:sj1] |= free[si0 - di:si1 - di,
+                                               sj0 - dj:sj1 - dj]
+        self._reach_cache = (r, mask)
+        return mask
+
     def nearest_free(self, x: float, y: float, max_r: float = 1.0) -> Optional[Tuple[float, float]]:
         if self.free(x, y):
             return (x, y)
