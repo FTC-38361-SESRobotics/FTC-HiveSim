@@ -55,6 +55,9 @@ class BehaviorParams:
     flower_before_tip: bool = False
     # 进攻时是否等两台车都到位（现状：各自到位各自射）
     wait_for_partner: bool = False
+    # H3（2026-12-03）：没有可认领的球时，改为朝最近的球开过去（而不是回游走点）。
+    # 失败模式诊断显示空等占 17.5%，且 100% 的采样场上都有球可捡。
+    search_when_idle: bool = False
 
     @property
     def roles(self) -> Tuple[str, str]:

@@ -108,6 +108,15 @@ class ScriptedPolicy:
                 ball = self._claim_nearest(obs, r)
                 if ball is not None:
                     acts[r.key] = Action("collect", ball=ball.id)
+                elif beh.search_when_idle:
+                    # H3（2026-12-03）：没有可认领的球时，不要回游走点站着，
+                    # 改为朝最近的一颗「不管谁认领了」的球开过去 —— 车贴住球堆，
+                    # 等球一被释放就能立刻捡到。
+                    near = self._nearest_ball_any(obs, r)
+                    if near is not None:
+                        acts[r.key] = Action("goto", target=(near.x, near.y))
+                    else:
+                        acts[r.key] = Action("goto", target=self._roam_xy())
                 else:
                     acts[r.key] = Action("goto", target=self._roam_xy())
         return acts
@@ -133,6 +142,25 @@ class ScriptedPolicy:
             # 只在剩余时间落在「还能跑一个来回」的窗口里
             return obs.remaining > self.params.park_remaining_s + 6.0
         return True
+
+    def _nearest_ball_any(self, obs: Observation,
+                          robot: RobotObs) -> Optional[BallObs]:
+        """最近一颗「本联盟可捡」的球，**不管有没有被认领**。
+
+        用于 `search_when_idle`：没球可认领时，先开到最近的球旁边等着，
+        比停在游走点强 —— 诊断显示空等时有 100% 的采样场上都有球。
+        """
+        unlocked = obs.remaining <= rules.NECTAR_UNLOCK_REMAINING_S
+        best, best_d = None, 1e18
+        for b in obs.balls:
+            if b.kind.startswith("NECTAR_") and b.kind != f"NECTAR_{self.alliance}":
+                continue
+            if b.kind.startswith("NECTAR_") != unlocked:
+                continue
+            d = (b.x - robot.x) ** 2 + (b.y - robot.y) ** 2
+            if d < best_d:
+                best, best_d = b, d
+        return best
 
     def _claim_nearest(self, obs: Observation, robot: RobotObs) -> Optional[BallObs]:
         best = None
