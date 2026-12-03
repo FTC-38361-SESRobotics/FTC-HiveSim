@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.3.5 — 2026-12-03（未发布）
+
+### 参数化对手预设（保持最简）
+- **`match/opponent_presets.py`**：一张表 + 一个函数，5 个预设
+  （baseline / aggressive / feeder / greedy / searcher）。
+  风格差异**全部复用已有的 `BehaviorParams` 字段**，不写新类、不发明新概念。
+- 接入统一入口 `make_opponent()`，CLI / GUI / 评估器自动可用；
+  `opponent_names()` 与 `control_center.OPPONENT_NAMES` 保持同步（有测试守护）。
+
+**实测（8 场，红方为规则策略）**：蓝方均分 96.8–111.5，红方 99.2–120.4 ——
+风格差异真实，但**没有任何预设显著强于基线**，符合预期。
+
+**决定不做的**：不继续加更复杂的对手。三次实测（blocker/poacher/utility）
+净值全不显著，根因是底层策略 43.9% 时间在空转。
+旧对手代码保留不动，不进默认路径。
+
+### 测试
+- `pytest -q` → **249 passed**（+15 预设）
+
 ## v0.3.4 — 2026-12-03（未发布）
 
 ### 失败模式诊断（新增，方法论转折）

@@ -31,8 +31,11 @@ UI_B = ("Microsoft YaHei UI", 11, "bold")
 
 # 与 match/opponents.py 的 OPPONENTS 保持一致。
 # 这里写死是为了让控制中心在没装 mujoco 时也能启动（不能 import 那个包）。
+# 2026-12-03：加上参数化预设（baseline/aggressive/feeder/greedy/searcher），
+# 它们由 opponent_presets.py 用现有 BehaviorParams 定义，无新概念。
 OPPONENT_NAMES = ("scripted_v020", "counter_blocker", "counter_poacher",
-                  "counter_mix", "counter_utility")
+                  "counter_mix", "counter_utility",
+                  "baseline", "aggressive", "feeder", "greedy", "searcher")
 
 
 # ---------------------------------------------------------------- 路径 / 环境

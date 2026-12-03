@@ -249,3 +249,55 @@ M2 把「防守」从**规则**变成了**账**，并且验证了这笔账算得
 | 用 32 场 + CI 评估 | 8 场 CI 宽到 ±25 分，只能看方向 |
 
 > 三个对手的逐场记录在 `docs/baselines/opponent_{control,blocker,poacher,utility}_32.json`。
+
+---
+
+## 8. 参数化对手预设（2026-12-03，推荐入口）
+
+> **原则：对手的复杂度不应超过被评估策略的复杂度。**
+> 我方策略 238 行规则，就不该配 700 行对手框架。
+
+`match/opponent_presets.py` 只做一件事：**一张表 + 一个函数**。
+风格差异全部来自已经存在的 `BehaviorParams` 字段，零新概念。
+
+| 名字 | 说明 | 差异字段 |
+|---|---|---|
+| `baseline` | 规则策略（= 我方默认） | — |
+| `aggressive` | 更早进入进攻 | `shoot_mode="window"` |
+| `feeder` | 一台攒球、一台投篮 | `role0/role1` |
+| `greedy` | 优先抢对手附近的球 | `pick_mode="enemy_first"` |
+| `searcher` | 没球可认领时贴近最近的球 | `search_when_idle=True` |
+
+用法（与旧对手统一入口）：
+
+```python
+from biobuzz_sim.match.opponents import make_opponent, opponent_names
+
+blue = make_opponent("feeder", "blue", rng)      # 预设
+red  = make_opponent("counter_blocker", "red", rng)  # 旧的打角色对手
+```
+
+命令行 / GUI 都自动支持（`opponent_names()` 已包含预设）。
+
+### 8.1 实测（8 场，seed 0–7，红方为规则策略）
+
+| 对手 | 蓝方均分 | 红方均分 |
+|---|---|---|
+| baseline | 97.1 | 120.4 |
+| aggressive | 97.0 | 117.8 |
+| feeder | 96.8 | 101.8 |
+| greedy | 105.6 | 108.1 |
+| searcher | **111.5** | 99.2 |
+
+**风格差异真实存在**：蓝方得分跨度 96.8–111.5，红方 99.2–120.4。
+其中 `searcher` 让蓝方强了 14 分 —— 注意这不与 `FAILURE_MODES.md` 的
+「H3 无效」矛盾：H3 测的是**双方都启用**时的效果（互相抵消），
+这里是**单边启用**（对手比我方多做一步）。
+
+### 8.2 为什么不继续做更复杂的对手
+
+三次实验（blocker / poacher / utility）净值全部不显著，原因是同一个：
+**底层策略 43.9% 的时间在空转**，加角色只是给一个空转的引擎加装饰。
+先把自身修好，再考虑复杂对手。
+
+旧的 `CounterPolicy` / `UtilityOpponent` 代码**保留不动**，不进默认路径。

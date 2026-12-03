@@ -164,7 +164,16 @@ class CounterPolicy:
 
 def make_opponent(name: str, alliance: str, rng,
                   params: Optional[PolicyParams] = None):
-    """按名字造一个对手；未知名字直接报错（不静默退回基线）。"""
+    """按名字造一个对手；未知名字直接报错（不静默退回基线）。
+
+    名字可以是：
+      · `OPPONENTS` 里的角色组合（scripted_v020 / counter_*）
+      · `counter_utility`
+      · `opponent_presets.PRESETS` 里的参数化预设（baseline / aggressive / …）
+    """
+    from .opponent_presets import is_preset, make_preset_opponent
+    if is_preset(name):
+        return make_preset_opponent(name, alliance, rng, params)
     if name == "counter_utility":
         return UtilityOpponent(alliance, rng, params=params)
     roles = OPPONENTS.get(name)
@@ -176,7 +185,8 @@ def make_opponent(name: str, alliance: str, rng,
 
 
 def opponent_names() -> Tuple[str, ...]:
-    return tuple(OPPONENTS) + ("counter_utility",)
+    from .opponent_presets import preset_names
+    return tuple(OPPONENTS) + ("counter_utility",) + preset_names()
 
 
 class UtilityOpponent:
