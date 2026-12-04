@@ -23,3 +23,7 @@ Thumbs.db
 logs/
 *.png
 !docs/images/*.png
+dist/
+build/
+smoke_log.txt
+*.spec

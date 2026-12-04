@@ -12,6 +12,10 @@ FTC 2025-26 赛季 «BIOBUZZ» 的 HIVE 仿真程序。
 **🌐 浏览器网页版**：想直接开车练手，双击 [`web/simulator.html`](web/simulator.html) 即玩（单文件、免安装）。
 三份模拟器（网页版 / 本引擎 / Java 逻辑测试床）的分工见 [`web/README.md`](web/README.md)。
 
+**📦 免安装 EXE（全家桶）**：不想装 Python？用 PyInstaller 打一个单文件 exe，双击出菜单，
+HIVE 沙盒 / AI 比赛 / 网页开车版三合一。打包方法见 [`packaging/launcher.py`](packaging/launcher.py) 文件头，
+打好的 exe 放在 `H:\FTC\BIOBUZZ-Sim.exe`（不入 git）。自带 `--smoke` 无窗口自检。
+
 ![BIOBUZZ HIVE Sim 运行截图](docs/images/screenshot.png)
 
 ## 怎么用
