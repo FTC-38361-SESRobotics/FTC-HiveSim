@@ -342,17 +342,25 @@ def main(argv=None) -> int:
     ap.add_argument("--frames", type=int, default=6)
     ap.add_argument("--out", default="logs/opponent_viz.png")
     ap.add_argument("--cols", type=int, default=2)
+    ap.add_argument("--open", dest="open", action="store_true", default=True,
+                    help="跑完自动打开图片（默认开）")
+    ap.add_argument("--no-open", dest="open", action="store_false",
+                    help="跑完不自动打开")
     ap.add_argument("--seconds", type=float, default=0.0,
                     help="只跑前 N 秒（0=整场）；测试用短场会快很多")
     args = ap.parse_args(argv)
 
+    print(f"正在跑一场比赛（seed={args.seed}, 对手={args.opponent}）…",
+          flush=True)
+    print("  说明：要模拟整场 158 s，约需 40–60 秒，请稍等。", flush=True)
     frames = collect(args.seed, args.opponent, args.frames, 0.5,
                      args.seconds)
     if not frames:
         print("没有采到帧（比赛太短？）")
         return 1
     print(f"采到 {len(frames)} 帧：t = "
-          + ", ".join(f"{f['t']:.1f}" for f in frames))
+          + ", ".join(f"{f['t']:.1f}" for f in frames), flush=True)
+    print("正在绘制分镜…", flush=True)
 
     imgs = [draw_frame(f, args.opponent) for f in frames]
     cols = max(1, args.cols)
@@ -365,9 +373,40 @@ def main(argv=None) -> int:
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out)
-    print(f"分镜写入 {out}  ({sheet.size[0]}×{sheet.size[1]})")
+    print(f"分镜写入 {out.resolve()}  ({sheet.size[0]}×{sheet.size[1]})",
+          flush=True)
+
+    # 2) 跑完自动打开图 —— 否则双击运行的人看不到任何结果
+    if args.open:
+        _open_image(out)
     return 0
 
 
+def _open_image(path: Path) -> None:
+    """用系统默认看图程序打开结果（Windows 用 startfile）。"""
+    try:
+        import os
+        if hasattr(os, "startfile"):
+            os.startfile(str(path))
+        else:                                   # pragma: no cover
+            import subprocess
+            opener = "open" if sys.platform == "darwin" else "xdg-open"
+            subprocess.Popen([opener, str(path)])
+        print("已用系统看图程序打开。", flush=True)
+    except Exception as exc:                    # 打开失败不该影响主流程
+        print(f"（自动打开失败：{exc}；请手动打开上面的路径）", flush=True)
+
+
+def _is_double_click() -> bool:
+    """双击 .py 时 sys.argv 通常只有脚本名，且控制台是新建的。"""
+    return len(sys.argv) <= 1
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    code = main()
+    if _is_double_click():
+        try:
+            input("\n按回车关闭窗口…")
+        except (EOFError, RuntimeError):
+            pass
+    raise SystemExit(code)

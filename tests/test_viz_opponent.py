@@ -67,3 +67,27 @@ def test_peak_threat_frame_is_included():
                 seconds=40.0)
     levels = [f["threat"]["level"] for f in frames]
     assert max(levels) >= 1
+
+
+# ---------------------------------------------------------------- 双击可用性
+def test_open_flag_defaults_to_true():
+    """双击运行时必须自动打开图，否则用户看不到任何结果。"""
+    import inspect
+
+    src = inspect.getsource(__import__("viz_opponent").main)
+    assert '"--no-open"' in src
+    assert "default=True" in src                        # --open 默认为真
+    assert "_open_image" in src
+
+
+def test_bat_launcher_exists_and_is_ascii():
+    """批处理必须是纯 ASCII —— 含中文会在 cmd 的 GBK 代码页下解析崩溃。"""
+    from pathlib import Path
+
+    bat = Path(__file__).resolve().parents[1] / "viz_opponent.bat"
+    assert bat.is_file()
+    raw = bat.read_bytes()
+    text = raw.decode("ascii")                          # 不抛异常即通过
+    assert "chcp 65001" in text                         # 控制台用 UTF-8
+    assert 'cd /d "%~dp0"' in text                      # 固定工作目录
+    assert "tools\\viz_opponent.py" in text

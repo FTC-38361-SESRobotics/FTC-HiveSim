@@ -309,10 +309,19 @@ red  = make_opponent("counter_blocker", "red", rng)  # 旧的打角色对手
 `tools/viz_opponent.py` 把一场比赛画成俯视分镜，每个分镜包含两栏：
 **左栏是场地**，**右栏是对手此刻的识别与规划**。
 
+**最简单的用法：双击 `viz_opponent.bat`** —— 它会跑一场、画分镜、并自动打开图片。
+
+命令行：
+
 ```bash
-python tools/viz_opponent.py --seed 3 --opponent counter_blocker --frames 6 \
-    --out logs/opponent_blocker.png
+viz_opponent.bat --opponent counter_poacher --seed 5    # Windows 批处理
+python tools/viz_opponent.py --seed 3 --opponent counter_blocker --frames 6
 ```
+
+> **为什么需要 .bat**：直接双击 `.py` 常常「没反应」—— 模拟整场要 40–60 秒，
+> 期间没有输出；跑完也不会自动打开图。`viz_opponent.bat` 修掉了这三点：
+> 固定工作目录、`chcp 65001` 让中文可读、结束后自动打开图片并 `pause`。
+> 批处理内容必须是**纯 ASCII**，否则在 cmd 的 GBK 代码页下会解析崩溃（踩过）。
 
 ### 9.1 画了什么
 
