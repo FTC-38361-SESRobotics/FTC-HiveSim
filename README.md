@@ -9,6 +9,9 @@ FTC 2025-26 赛季 «BIOBUZZ» 的 HIVE 仿真程序。
 一个能玩的 HIVE 模拟器：往朝上的格子里投花粉和花蜜，攒够载荷 HIVE 就会翻过去；
 还有一个 4 台机器人、按 TU09 规则计分的 AI 比赛模式。
 
+**🌐 浏览器网页版**：想直接开车练手，双击 [`web/simulator.html`](web/simulator.html) 即玩（单文件、免安装）。
+三份模拟器（网页版 / 本引擎 / Java 逻辑测试床）的分工见 [`web/README.md`](web/README.md)。
+
 ![BIOBUZZ HIVE Sim 运行截图](docs/images/screenshot.png)
 
 ## 怎么用
