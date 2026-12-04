@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.5.1 — 2026-12-04（未发布）
+
+### Java AUTO 阶段 1：硬件行为与进程通信
+
+用户上传的 FTC Java 程序现在可以**真的驱动模拟器里的机器人**。
+
+**新增**
+- `src/biobuzz_sim/javaauto/bus.py`：共享内存协议（两个 64 KiB 文件，mmap 两端共享）。
+- `src/biobuzz_sim/javaauto/runner.py`：主循环（4 ms 控制周期，与真实 FTC 一致）
+  + 四轮差速 → (vx, wz) 运动学。
+- `java_shim`：`DcMotorImpl` / `ServoImpl` / `DistanceSensorImpl` / `MotorBus`
+  / `SharedBus` / `JavaLauncher`；`LinearOpMode.sleep()` 绑**模拟时钟**。
+- `run_java_auto.py`：编译 → 启动 → 跑 AUTO → 输出 `ticks` / `moved_m` / 轨迹。
+
+**实测**：`DriveBack` 程序跑通，`ok=true`、`returncode=0`、
+`moved_m=0.135`（与 0.3 功率 × 0.4 s 的理论值吻合）；
+`sleep(1000)` 让模拟时间精确推进 **1.0000 s**。
+
+### 踩到并修复的五个坑
+1. **mmap 看不到普通 write** —— Java 卡死在等 tick。两端都改 mmap。
+2. **JVM stdout 默认 GBK** —— Python 解码异常吞掉 exit code。强制 UTF-8。
+3. **`world.controller` 被内置 AI 覆盖** —— 功率送达但车不动。挂进 controller 回调。
+4. **`communicate()` 调了两次** —— returncode 被覆盖成 1。
+5. **`wz` 乘了 `abs(lin)`** —— 原地转时角速度为 0。
+
+### 测试
+- `pytest -q` → **296 passed**（+15）。
+
 ## v0.5.0 — 2026-12-04（未发布）
 
 ### Java AUTO 程序支持：阶段 0（准备与验证）

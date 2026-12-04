@@ -215,7 +215,65 @@ $ python tools/robot_config.py my_robot.yaml --java Auto.java   # 交叉检查
 
 ---
 
-## 8. 阶段 0 的边界
+## 8. 阶段 1：硬件行为与进程通信（已完成）
+
+### 8.1 用法
+
+```bash
+python run_java_auto.py examples/java/DriveBack.java \
+    --config examples/java/robot_config_A.yaml
+```
+
+输出：
+
+```json
+{
+  "ok": true, "ticks": 361, "returncode": 0,
+  "moved_m": 0.135,
+  "trace": [{"t": 0.104, "x": -1.2765, "y": -0.4318}, ...]
+}
+```
+
+### 8.2 链路
+
+```
+javac（UTF-8）→ java biobuzz.JavaLauncher
+    → 共享内存 cmd.bin / state.bin 严格交替
+    → 每 4 ms：Java 写功率 → Python 步进 MuJoCo → 写回编码器
+```
+
+| 组件 | 文件 |
+|---|---|
+| 共享内存协议 | `src/biobuzz_sim/javaauto/bus.py` + `java_shim/.../SharedBus.java` |
+| 主循环 / controller 接管 | `src/biobuzz_sim/javaauto/runner.py` |
+| 硬件实现 | `java_shim/.../DcMotorImpl.java` / `ServoImpl.java` / `HardwareMap.java` |
+| 启动器 | `java_shim/src/biobuzz/JavaLauncher.java` |
+
+### 8.3 阶段 1 踩到的四个坑（都已修 + 加测试）
+
+| # | 坑 | 症状 | 修法 |
+|---|---|---|---|
+| 1 | **mmap 看不到普通写** | Java 永远等不到 tick，卡死 | Python 也改成 mmap 写 |
+| 2 | **JVM stdout 是 GBK** | Python 按 UTF-8 解码抛异常，exit code 丢失 | Java 强制 UTF-8 + `-Dfile.encoding` |
+| 3 | **`world.controller` 被内置 AI 覆盖** | 功率送达但车纹丝不动 | 把 Java 驱动挂进 `controller` 回调 |
+| 4 | **`communicate()` 调两次** | returncode 被覆盖成 1 | 只在收尾统一读一次 |
+
+另外还修了一个**运动学 bug**：`wz` 乘了 `abs(lin)`，导致「原地转」时角速度为 0。
+
+### 8.4 时钟验证
+
+`SleepTest`：`sleep(1000)` 后 `getRuntime()` = **1.0000000079 s**。
+模拟时间严格按控制周期推进，不受墙钟/机器负载影响 —— 这是 AUTO 30 s 可信的前提。
+
+### 8.5 一个必须知道的物理事实
+
+模拟器里 A 车起点 x=−1.245，往 ±x 各只有 ~0.4 m 就撞（蜂箱 / 场地墙）。
+**满速 2.19 m/s 会在 0.25 s 内撞上去** —— 这不是 bug，是真实几何。
+写测试程序时必须给合理速度与时长。
+
+---
+
+## 9. 阶段 0 的边界
 
 ✅ 本阶段做：
 
