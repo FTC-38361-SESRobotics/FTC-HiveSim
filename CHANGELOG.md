@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.5.0 — 2026-12-04（未发布）
+
+### Java AUTO 程序支持：阶段 0（准备与验证）
+
+目标：让用户上传**真实的 FTC Java AUTO 程序**，由模拟器编译运行。
+本阶段只做「能编过」的证明，不做运行时。
+
+**交付**
+- **JDK 17**（Temurin）装好并自检通过。
+- `java_shim/src/`：7 个 FTC 接口替身（`LinearOpMode` / `Telemetry` /
+  `Autonomous` / `HardwareMap` / `DcMotor` / `Servo` / `DistanceSensor`）。
+- **`tools/robot_config.py`**：端口映射（**用户显式指定**，不自动猜）
+  + 校验 + 与 Java 源码交叉检查。
+- **`tools/env_check_java.py`**：环境自检（找 JDK → 编 shim → 编示例）。
+- `examples/java/`：端口配置示例 + FTC 风格 AUTO 程序。
+- `docs/JAVA_AUTO.md`：映射表格式、端口真源、校验规则。
+
+**实测：FTC 风格 `.java` + shim 已能编译成 `.class`。**
+
+### 踩到并发修复的两个坑
+1. **`javac` 默认按平台编码读源码** —— 中文注释在 GBK 下直接编译失败，
+   必须强制 `-encoding UTF-8`。
+2. **扫描 `hardwareMap.get` 的正则把类名吃成 `class`** ——
+   类型检查全部失效（电机当舵机用也不报）。已修 + 加测试。
+
+### 测试
+- `pytest -q` → **+16**（端口映射、Java 交叉检查、编译链路）。
+
 ## v0.4.3 — 2026-12-04
 
 ### 修复「双击 viz_opponent.py 没反应」

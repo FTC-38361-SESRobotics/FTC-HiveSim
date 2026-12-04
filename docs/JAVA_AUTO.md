@@ -1,0 +1,231 @@
+# FTC Java 程序在模拟器里运行：端口映射与硬件抽象
+
+> 2026-12-04 制定。对应需求：用户上传**单个 `.java`** 的 FTC AUTO 程序，
+> 由模拟器编译运行；**每个端口的用途由用户自己指定**（电机/舵机/传感器）。
+
+---
+
+## 1. 为什么需要映射
+
+真实的 FTC 程序这样拿硬件：
+
+```java
+DcMotor leftFront = hardwareMap.get(DcMotor.class, "leftFront");
+leftFront.setPower(0.6);
+```
+
+`"leftFront"` 是用户在 **Driver Station 配置里起的名字**。它背后是
+「哪种设备 + 哪个 Hub + 哪个端口」。而模拟器里对应的是 MuJoCo 的**执行器名/关节名**：
+
+```
+m_A0   m_A1   m_A2   m_A3      ← 4 个驱动轮
+m_A_intake  m_A_intake2        ← 进料
+m_A_launch0 m_A_launch1        ← 发射
+```
+
+**两边名字毫无关系，所以必须有一张映射表。**
+
+---
+
+## 2. 决定：用户显式指定（方案 b）
+
+不做「按名字猜」。理由：
+
+- 猜错不会报错，会**静默地转错轮子**，用户很难发现；
+- 真实机器人上端口接错是要重新插线的，用户本来就知道自己接了什么；
+- 显式表本身就是文档，老师/队员可以直接对照。
+
+---
+
+## 3. 映射表格式
+
+一个 YAML（或 JSON）文件，每个 `RobotConfig` 一份：
+
+```yaml
+# robot_config.yaml  —— 用户在 Driver Station 里配置的名字 → 模拟器端口
+name: "TeamCode 主控配置"
+
+motors:
+  leftFront:
+    sim: m_A0
+    kind: drive
+    inverted: false        # 与真实机器人一致：装反了就填 true
+  rightFront:
+    sim: m_A1
+    kind: drive
+    inverted: true
+  leftBack:
+    sim: m_A2
+    kind: drive
+    inverted: false
+  rightBack:
+    sim: m_A3
+    kind: drive
+    inverted: true
+  intake:
+    sim: m_A_intake
+    kind: intake
+  shooter:
+    sim: m_A_launch0
+    kind: launch
+  shooter2:
+    sim: m_A_launch1
+    kind: launch
+
+servos:
+  hood:
+    sim: servo_A_hood
+    kind: positional
+    range_deg: [0, 180]
+    max_speed_deg_s: 240
+  claw:
+    sim: servo_A_claw
+    kind: positional
+    range_deg: [0, 180]
+
+sensors:
+  distanceFront:
+    sim: sensor_A_front
+    kind: distance
+    unit: cm
+  colorIntake:
+    sim: sensor_A_color
+    kind: color
+  imu:
+    sim: imu_A
+    kind: imu
+  touchLeft:
+    sim: sensor_A_touch
+    kind: touch
+```
+
+### 字段说明
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `sim` | ✅ | 模拟器侧的名字（下表列出全部可选值） |
+| `kind` | ✅ | 设备类别，决定物理行为 |
+| `inverted` | 电机可选 | 与 FTC 的 `setDirection(REVERSE)` 独立，这里表达**接线**反了 |
+| `range_deg` | 舵机必填 | 舵机行程，超出会被夹紧 |
+| `max_speed_deg_s` | 舵机可选 | 默认按真实数字舵机 240 °/s |
+
+---
+
+## 4. 模拟器侧可选端口（唯一真源）
+
+**电机**（`kind`：`drive` / `intake` / `launch`）
+
+| `sim` 名 | 关节 | 物理含义 |
+|---|---|---|
+| `m_<车>0` … `m_<车>3` | `wheel_<车><i>_j` | 4 个驱动轮 |
+| `m_<车>_intake` | `intake_<车>0` | 进料辊 1 |
+| `m_<车>_intake2` | `intake_<车>1` | 进料辊 2 |
+| `m_<车>_launch0/1` | `launch_<车>0/1` | 发射轮 |
+
+`<车>` = `A` / `B`（红队）或 `C` / `D`（蓝队）。
+
+**舵机**（投影到 MuJoCo 需要新增 `position` 执行器，阶段 1 做）
+
+**传感器**（阶段 1 实现，阶段 0 只定名）
+
+| `sim` 名 | kind | 模拟方式 |
+|---|---|---|
+| `sensor_<车>_front` | `distance` | MuJoCo raycast |
+| `sensor_<车>_color` | `color` | 按最近球/地面颜色计算 |
+| `imu_<车>` | `imu` | 四元数 → yaw/pitch/roll |
+| `sensor_<车>_touch` | `touch` | 接触力 > 阈值 |
+
+---
+
+## 5. 校验规则（编译前就报错）
+
+映射表必须通过以下检查，**不通过就直接拒绝，不进编译**：
+
+1. 每个 `sim` 名必须在上表里存在；
+2. 同一个 `sim` 不能被两台设备重复占用；
+3. `kind` 必须与 `sim` 的类别匹配（不能把传感器接成电机）；
+4. 舵机必须有 `range_deg`；
+5. **用户程序里 `hardwareMap.get(...)` 用到的每个名字，都必须在这张表里**
+   —— 这一条最有用：它把「程序里写错名字」变成编译期错误，而不是运行时静默失败。
+
+> 第 5 条需要静态扫描 Java 源码里的字符串字面量（阶段 1 做），
+> 阶段 0 先用正则粗扫，够用。
+
+---
+
+## 6. 与 shim 的关系
+
+```
+用户 .java  ──┐
+              ├── javac -cp shim.jar ──► .class ──► JVM（虚拟硬件总线）
+映射表 .yaml ─┘                                        │
+                                                       ▼
+                                            Python 模拟器（MuJoCo）
+```
+
+shim 里的 `HardwareMap.get(Class, name)` 只做一件事：
+**按 name 去映射表里查 `sim` 名**，查不到就抛异常（对应上面第 5 条）。
+
+---
+
+## 7. 阶段 0 的实际产出（已完成）
+
+| 产物 | 说明 |
+|---|---|
+| **JDK 17** | Temurin 装在 `C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot` |
+| `java_shim/src/` | 7 个 FTC 接口替身：`LinearOpMode` / `Telemetry` / `Autonomous` / `HardwareMap` / `DcMotor` / `Servo` / `DistanceSensor` |
+| `tools/robot_config.py` | 端口映射加载 + 校验 + 与 Java 源码交叉检查 |
+| `tools/env_check_java.py` | 环境自检：找 JDK、编 shim、编示例 |
+| `examples/java/` | 端口配置示例 + FTC 风格 AUTO 程序 |
+| `tests/test_java_auto_stage0.py` | 16 个测试 |
+
+### 7.1 阶段 0 实测踩到的两个坑
+
+**坑 1：`javac` 默认按平台编码读源码。**
+中文 Windows 上是 GBK，用户源码里的**中文注释会让编译直接失败**：
+
+```
+错误: 编码 GBK 的不可映射字符 (0x84)
+```
+
+→ 编译管线必须**强制 `-encoding UTF-8`**。
+
+**坑 2：扫描 `hardwareMap.get` 的正则把类名吃成了 `class`。**
+`Servo.class` 被拆成 `cls="class"`，导致**类型检查全部失效**（电机当舵机用也不报错）。
+→ 正则改成先捕类名、再可选吃掉 `.class`，并加注释剥离。
+
+这两个坑都已写进测试，防止回退。
+
+### 7.2 当前校验能力
+
+```
+$ python tools/robot_config.py --list-ports          # 列全部可用端口
+$ python tools/robot_config.py my_robot.yaml         # 配置自检
+$ python tools/robot_config.py my_robot.yaml --java Auto.java   # 交叉检查
+```
+
+实测能抓：
+
+- 端口重名（两台设备抢 `m_A0`）
+- 端口不存在（`m_A99`）
+- 类别不符（进料电机声明成 `drive`）
+- 舵机缺 `range_deg`
+- **Java 里写了配置表没有的名字**（`shooterTypo`）
+- **Java 里把电机当舵机取**（`hardwareMap.get(Servo.class, "leftFront")`）
+
+---
+
+## 8. 阶段 0 的边界
+
+✅ 本阶段做：
+
+- 定下上表的格式与校验规则
+- 写 **`tools/robot_config.py`**：加载 + 校验映射表 + 和 Java 源码交叉检查
+- 装好 JDK、验证 `javac` 能编一个 FTC 风格的最小示例
+- 写环境自检脚本 `tools/env_check_java.py`
+
+❌ 本阶段不做（留给阶段 1）：
+
+- 真正实现 shim 的 `DcMotor` / `Servo`
+- 进程间通信
+- 把电机功率送进 MuJoCo

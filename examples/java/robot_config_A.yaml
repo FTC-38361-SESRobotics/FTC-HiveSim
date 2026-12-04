@@ -1,0 +1,41 @@
+# 红队 A 车的端口配置示例（用户按自己的接线填）
+# 左边是你在 Driver Station 里起的名字，右边是模拟器端口名。
+# 用 `python tools/robot_config.py --list-ports` 查全部可选端口。
+name: "TeamCode 主控配置（红 A）"
+
+motors:
+  leftFront:
+    sim: m_A0
+    kind: drive
+    inverted: false
+  rightFront:
+    sim: m_A1
+    kind: drive
+    inverted: true
+  leftBack:
+    sim: m_A2
+    kind: drive
+    inverted: false
+  rightBack:
+    sim: m_A3
+    kind: drive
+    inverted: true
+  intake:
+    sim: m_A_intake
+    kind: intake
+  shooter:
+    sim: m_A_launch0
+    kind: launch
+
+servos:
+  hood:
+    sim: servo_A_hood
+    range_deg: [0, 180]
+
+sensors:
+  distanceFront:
+    sim: sensor_A_front
+    kind: distance
+  imu:
+    sim: imu_A
+    kind: imu
