@@ -80,6 +80,7 @@ class JavaMatch:
         self.timed_out = False
         self._last_motors = []
         self._last_servos = []
+        self._acked_seq = -1
         self.java_stdout = ""
         self.java_stderr = ""
 
@@ -97,6 +98,32 @@ class JavaMatch:
         sensors = sorted((v["sim"], k) for k, v in
                          (self.cfg.get("sensors") or {}).items())
         return motors, servos, sensors
+
+    def attach(self, w, m) -> None:
+        """让外部主循环接管（可视化运行器用它）。
+
+        与 run() 的区别：这里不自己步进，只把 Java 的功率准备好，
+        由调用方在 `_driving=True` 时每步调用 `_apply_mecanum`。
+        """
+        self._vx = self._wz = 0.0
+        self._driving = False
+        inner = w.controller
+
+        def _ctrl(dt: float) -> None:
+            if inner is not None:
+                inner(dt)
+            if self._driving:
+                self._apply_mecanum(w)
+
+        w.controller = _ctrl
+
+    def kill(self) -> None:
+        """结束 Java 子进程。"""
+        if self.proc is not None and self.proc.poll() is None:
+            try:
+                self.proc.kill()
+            except Exception:       # noqa: BLE001
+                pass
 
     # ------------------------------------------------------------ 子进程
     def start_java(self) -> None:
@@ -138,7 +165,9 @@ class JavaMatch:
 
         bus = SharedBus(self.bus_dir)
         bus.create()
-        self.start_java()
+        # 必须先写初始 state 再启动 Java：否则 Java 启动时读不到 MAGIC，
+        # ackedSeq() 返回 -1，第一条 commit 会一直等到超时
+        # （2026-12-04 实测：程序卡死不打印任何东西）。
 
         # 蓝方用内置策略（规则策略）；红方由 Java 接管，策略给空动作
         from biobuzz_sim.match.actions import Action
@@ -173,6 +202,7 @@ class JavaMatch:
         # sleep() 的 while 条件立刻失败，车只动一下就停
         # （2026-12-04 实测：轨迹前 0.3 s 冲出去然后定格）。
         self._write_state(bus, m.world, m)
+        self.start_java()
         prev_seq = -1
         t_start = time.perf_counter()
         ticks = 0
@@ -190,6 +220,7 @@ class JavaMatch:
                         self._vx = self._wz = 0.0
                     else:
                         prev_seq = cmd["seq"]
+                        self._acked_seq = cmd["seq"]
                         if cmd["finished"]:
                             self.java_done = True
                         self._apply_cmd(w, cmd)
@@ -247,6 +278,9 @@ class JavaMatch:
                 time.sleep(0.001)
                 continue
             if cmd["seq"] != prev_seq:
+                # 统一在这里记录「已消费」，不要依赖调用方各自赋值
+                # （2026-12-04 踩坑：漏了一处 → acked 永远是 0 → Java 卡死）
+                self._acked_seq = cmd["seq"]
                 return cmd
             time.sleep(0.0005)
         return None
@@ -316,13 +350,6 @@ class JavaMatch:
         if not rob.carried:
             return
         lp = self._launch_power()
-        if not hasattr(self, "_dbg_fire"):
-            self._dbg_fire = 0
-        if lp >= 0.5 and self._dbg_fire < 5:
-            self._dbg_fire += 1
-            print(f"[FIRE-DBG] t={w.time:.2f} launch_power={lp:.2f} "
-                  f"carried={len(rob.carried)} motors={self._last_motors}",
-                  flush=True)
         if lp < 0.5:
             return
         ex = getattr(self, "_exec", None)
@@ -385,4 +412,5 @@ class JavaMatch:
                         sim_time=float(w.time),
                         elapsed=float(m.clock.t),
                         active=m.clock.phase == "AUTO",
-                        motor_counts=counts, sensors=sensors)
+                        motor_counts=counts, sensors=sensors,
+                        acked_seq=self._acked_seq)

@@ -168,3 +168,36 @@ def test_java_auto_runs_full_30s_and_matches_run_auto_format(tmp_path):
     assert auto["language"] == "java"
     assert set(auto["breakdown"]) == {"leave", "leave_points", "park",
                                       "park_points", "tips", "tip_points"}
+
+
+@pytest.mark.skipif(
+    __import__("biobuzz_sim.javaauto.env", fromlist=["find_jdk"]).find_jdk()
+    is None, reason="没有 JDK")
+def test_same_program_is_deterministic(tmp_path):
+    """同一个 Java 程序跑两次，结果必须一致。
+
+    2026-12-04：可视化时发现同一程序三次跑出两种轨迹（moved 1.1678 vs 1.4591）。
+    根因是 tick 握手在「Java 写指令」与「Python 推进」之间漏步。
+    改成 seq 确认 + tick 双重条件后固定。
+    """
+    import subprocess
+
+    outs = []
+    for i in range(2):
+        p = tmp_path / f"r{i}.json"
+        r = subprocess.run(
+            [sys.executable, str(ROOT / "run_java_auto.py"),
+             str(ROOT / "examples" / "java" / "AutoShoot.java"),
+             "--config",
+             str(ROOT / "examples" / "java" / "robot_config_A.yaml"),
+             "--json", str(p)],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=900)
+        assert r.returncode == 0, r.stdout + r.stderr
+        outs.append(json.loads(p.read_text(encoding="utf-8")))
+    a, b = outs
+    assert a["auto"]["auto_points"] == b["auto"]["auto_points"]
+    assert a["auto"]["breakdown"] == b["auto"]["breakdown"]
+    assert a["moved_m"] == b["moved_m"]
+    # 这条程序已知能翻开一次 HIVE
+    assert a["auto"]["breakdown"]["tips"] == 1

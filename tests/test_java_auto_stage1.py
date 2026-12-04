@@ -74,16 +74,17 @@ def test_bus_roundtrip(tmp_path):
     bus = SharedBus(tmp_path)
     bus.create()
     bus.write_state(tick=7, sim_time=0.028, elapsed=0.028, active=True,
-                    motor_counts=[1.0, 2.0], sensors=[3.0])
+                    motor_counts=[1.0, 2.0], sensors=[3.0], acked_seq=5)
     # 用原始字节验证布局（Java 侧按同样的偏移读）
     raw = (tmp_path / "state.bin").read_bytes()
-    magic, tick, sim_time, elapsed, active, n_motor = \
+    magic, tick, sim_time, elapsed, active, n_motor, acked = \
         STATE_HEADER.unpack_from(raw, 0)
     assert magic == MAGIC
     assert tick == 7
     assert sim_time == pytest.approx(0.028)
     assert active == pytest.approx(1.0)
     assert n_motor == 2
+    assert acked == 5           # 与写入时一致
 
 
 def test_bus_write_then_read_cmd_python_side(tmp_path):

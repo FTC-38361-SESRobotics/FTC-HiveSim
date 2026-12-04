@@ -18,13 +18,14 @@ public final class SharedBus {
     public static final int MAGIC = 0x46544331;  // "FTC1"
     public static final int SIZE = 64 * 1024;
     public static final int FLAG_FINISHED = 1;
+    public static final boolean DEBUG = System.getenv("FTC_BUS_DEBUG") != null;
 
     private final RandomAccessFile cmdFile;
     private final RandomAccessFile stateFile;
     private final MappedByteBuffer cmd;
     private final MappedByteBuffer state;
 
-    private int seq = 0;
+    private int seq = 0;   // 第一条指令的 seq = 1
 
     public SharedBus(String dir) throws IOException {
         cmdFile = new RandomAccessFile(dir + "/cmd.bin", "rw");
@@ -59,6 +60,18 @@ public final class SharedBus {
         return state.getInt(32);
     }
 
+    /** 模拟器已经消费到的 cmd seq（-1 = 还没消费过任何一条）。 */
+    public int ackedSeq() {
+        state.order(ByteOrder.LITTLE_ENDIAN);
+        // 启动瞬间 state 还没写过：返回 -1（= 未消费任何指令），
+        // 否则读到全 0 会让 Java 以为自己的 seq=1 已经被消费，直接跑飞。
+        if (state.getInt(0) != MAGIC) {
+            return -1;
+        }
+        int off = 36 + 8 * stateMotorCount();
+        return state.getInt(off);
+    }
+
     public double stateMotor(int i) {
         return state.getDouble(36 + 8 * i);
     }
@@ -89,11 +102,21 @@ public final class SharedBus {
         waitNextTick();
     }
 
-    /** 阻塞直到 Python 走完下一步。 */
+    /**
+     * 阻塞直到模拟器**消费掉我刚写的那条指令**。
+     *
+     * 用 seq 而不是 tick：只比 tick 会漏步 —— 如果模拟器在我读 t0 之前
+     * 就已经推进过一次，我会把那次当成自己的确认，时间线错位。
+     */
     public void waitNextTick() throws InterruptedException {
+        int mine = seq;
         int t0 = tick();
         long deadline = System.nanoTime() + 5_000_000_000L;  // 5 s 超时保护
-        while (tick() == t0) {
+        // 两个条件任一满足就往下走：
+        //   · 模拟器明确 ack 了我这条（acked >= mine）；
+        //   · 或 tick 前进了（说明模拟器已经跑过一步）。
+        // 只用 acked 会在启动瞬间死锁（那时 acked 还是初始值）。
+        while (ackedSeq() < mine && tick() == t0) {
             Thread.sleep(0, 200_000);  // 0.2 ms
             if (System.nanoTime() > deadline) {
                 return;                 // 超时放行，避免死锁

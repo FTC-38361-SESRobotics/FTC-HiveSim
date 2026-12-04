@@ -58,8 +58,10 @@ FLAG_FINISHED = 1
 
 # ---------------------------------------------------------------- 记录布局
 CMD_HEADER = struct.Struct("<iii")       # magic, seq, n_motor
-STATE_HEADER = struct.Struct("<iidddi")  # magic, tick, sim_time, elapsed,
-#                                           opmode_active, n_motor_state
+STATE_HEADER = struct.Struct("<iidddii")  # magic, tick, sim_time, elapsed,
+#                                           opmode_active, n_motor_state,
+#                                           acked_seq
+STATE_ACK_OFFSET = 36 + 4   # acked_seq 在这里（n_motor_state 之后）
 
 
 class SharedBus:
@@ -93,10 +95,19 @@ class SharedBus:
 
     def write_state(self, tick: int, sim_time: float, elapsed: float,
                     active: bool, motor_counts: Sequence[float],
-                    sensors: Sequence[float]) -> None:
+                    sensors: Sequence[float], acked_seq: int = -1) -> None:
+        """写一帧状态。
+
+        `acked_seq` = 「刚刚消费掉的那条 cmd 的 seq」。Java 用**它**判断
+        自己那一步有没有被模拟器采纳 —— 只靠 tick 会漏步：
+        Java 写完 cmd 才去读 t0，如果模拟器在这之前就推进了 tick，
+        Java 会把"更早的一次推进"当成自己的确认，于是时间线错位
+        （2026-12-04 实测：同一程序三次跑出两种轨迹）。
+        """
         buf = bytearray(self.SIZE)
         STATE_HEADER.pack_into(buf, 0, MAGIC, tick, sim_time, elapsed,
-                               1.0 if active else 0.0, len(motor_counts))
+                               1.0 if active else 0.0, len(motor_counts),
+                               int(acked_seq))
         off = STATE_HEADER.size
         for v in motor_counts:
             struct.pack_into("<d", buf, off, float(v))

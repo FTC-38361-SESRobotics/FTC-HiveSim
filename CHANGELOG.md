@@ -1,5 +1,35 @@
 # Changelog
 
+## v0.5.3 — 2026-12-04（未发布）
+
+### 实时可视化运行（用户要求：不靠脚本核实结果）
+
+新增 **`run_java_auto_view.py`**：运行 Java AUTO 程序时**开着 3D 窗口实时看车动**。
+
+```bash
+# 实时窗口（1.0 = 实时，3.0 = 三倍速）
+python run_java_auto_view.py MyAuto.java --config robot.yaml --speed 2
+
+# 不开窗口：渲染分镜图 + GIF
+python run_java_auto_view.py MyAuto.java --config robot.yaml \
+    --headless-frames 14 --frame-dt 1.0 --out logs/story.png --gif logs/run.gif
+```
+
+每帧同时打印 `A=(x,y) 格内载荷 翻转数`，画面与数字可互相印证。
+
+产物：`logs/java_auto_story.png`（14 帧分镜）、`logs/java_auto.gif`、
+`logs/java_auto_shot.png`（开火时刻高频截图）。
+
+### 可视化暴露的一个真 bug（已修）
+同一程序连跑三次出现**两种轨迹**（moved 1.1678 / 1.4591）。
+根因：`waitNextTick` 只用 tick 判断，Java 可能在「写指令」与「读 t0」之间
+被模拟器抢先推进一步，于是**漏步、时间线错位**。
+改为 **seq 确认 + tick 前进双条件**，并统一在 `_wait_cmd` 里记录 `acked_seq`。
+修复后连跑 4 次结果完全一致，并有 `test_same_program_is_deterministic` 锁死。
+
+### 测试
+- `pytest -q` → **+1**（确定性回归）。
+
 ## v0.5.2 — 2026-12-04（未发布）
 
 ### Java AUTO 阶段 2：跑满 30 秒并出分
