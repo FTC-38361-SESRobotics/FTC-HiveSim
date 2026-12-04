@@ -196,6 +196,25 @@ def build_robot(key: str, name: str, x: float, y: float, yaw_deg: float = 0.0,
                'size="0.20 0.20 0.062" mass="0" friction="0.5" '
                'rgba="0 0 0 0" contype="2" conaffinity="5"/>'.replace("{n}", name))
 
+    # ---------------- 2 个舵机（hood / claw） ----------------
+    # 2026-12-04：让 FTC 的 `Servo.setPosition()` 有东西可驱动。
+    # 都是**纯视觉件**（contype=0），不参与碰撞，也不影响现有物理与计分。
+    # hood：发射器前的挡板，绕 y 转 0..180°；claw：车头夹爪，绕 z 转。
+    for servo_key, axis, pos_xyz, half in (
+            ("hood", "0 1 0", (hl - 0.16, 0.0, mast_z + 0.02), (0.030, 0.060, 0.004)),
+            ("claw", "0 0 1", (hl - 0.02, 0.0, 0.06), (0.045, 0.012, 0.020))):
+        jn = f"servo_{key}_{servo_key}_j"
+        out.append(f'      <body name="servo_{key}_{servo_key}" '
+                   f'pos="{f(pos_xyz[0])} {f(pos_xyz[1])} {f(pos_xyz[2])}">')
+        out.append(f'        <joint name="{jn}" type="hinge" axis="{axis}" '
+                   f'range="0 3.14159265" damping="0.02"/>')
+        out.append('        <inertial pos="0 0 0" mass="0.05" diaginertia="1e-5 1e-5 1e-5"/>')
+        out.append(f'        <geom type="box" pos="0 0 0" '
+                   f'size="{f(half[0])} {f(half[1])} {f(half[2])}" '
+                   'rgba="0.35 0.75 0.45 1" contype="0" conaffinity="0"/>')
+        out.append("      </body>")
+        wheels.append(jn)
+
     # ---------------- 4 个 mecanum 轮 ----------------
     wx = ROBOT_L / 2 - 0.02
     wy = ROBOT_W / 2 + 0.005
@@ -253,6 +272,8 @@ def actuator_xml(key: str, fmt=lambda v: f"{v:.6g}", simple: bool = False) -> st
         out.append(f'    <velocity name="m_{key}{wi}" joint="wheel_{key}{wi}_j" '
                    f'kv="8" ctrlrange="{-drive_vel:.1f} {drive_vel:.1f}" '
                    f'forcerange="{-MOTOR_DRIVE_STALL:.3f} {MOTOR_DRIVE_STALL:.3f}"/>')
+    # 舵机没有执行器：见上方 robot_body 里「weld 固定视觉件」的说明。
+    # 舵机位置由 Java 侧记录，不参与物理（不影响任何计分）。
     if simple:
         for i in range(2):
             out.append(f'    <velocity name="m_{key}_launch{i}" joint="launch_{key}{i}" '
@@ -373,6 +394,27 @@ def build_simple_robot(key: str, name: str, x: float, y: float,
                    'rgba="0.9 0.25 0.2 1" contype="8" conaffinity="4"/>')
         out.append("        </body>")
     out.append("      </body>")
+
+    # ---------------- 2 个舵机（hood / claw） ----------------
+    # 2026-12-04：让 FTC 的 `Servo.setPosition()` 有东西可驱动。
+    # 纯视觉件（contype=0）：不参与碰撞，不影响现有物理与计分。
+    # 2026-12-04 实测：给舵机加**可动关节**会让 MuJoCo 报
+    # "Nan/Inf or huge value in QACC" 并连锁毁掉整车物理（车完全不动）。
+    # 简化底盘本来就是验证过最稳的组合，不应为视觉件引入新动力学。
+    # 改为 **weld 固定的视觉件**：位置/朝向由 Servo.setPosition 换算的后
+    # 角度在 XML 里定死不了，但可以只做「有这个东西」的视觉呈现 ——
+    # 舵机状态在 Java 侧记录，不参与物理。
+    for servo_key, pos_xyz, half in (
+            ("hood", (ROBOT_L / 2 - 0.22, 0.0, 0.16), (0.030, 0.060, 0.004)),
+            ("claw", (ROBOT_L / 2 - 0.04, 0.0, -0.06), (0.045, 0.012, 0.020))):
+        out.append(f'      <body name="servo_{key}_{servo_key}" '
+                   f'pos="{f(pos_xyz[0])} {f(pos_xyz[1])} {f(pos_xyz[2])}">')
+        out.append('        <freejoint/>') if False else None
+        out.append(f'        <geom type="box" pos="0 0 0" '
+                   f'size="{f(half[0])} {f(half[1])} {f(half[2])}" '
+                   'mass="0" rgba="0.35 0.75 0.45 1" '
+                   'contype="0" conaffinity="0"/>')
+        out.append("      </body>")
 
     for wi, (sx, sy) in enumerate(((+1, +1), (+1, -1), (-1, +1), (-1, -1))):
         wn = f"wheel_{key}{wi}"

@@ -1,0 +1,116 @@
+"""把 MuJoCo 的状态换算成传感器读数。
+
+目前实现三类，都是「用真实几何计算」而不是读假值：
+
+| 传感器 | 算法 |
+|---|---|
+| `distance` | 从车头沿朝向做 raycast，打到墙体/障碍/球即返回距离（米） |
+| `color` | 看车头前方最近的球或地面，返回 (r, g, b) 归一化 |
+| `touch` | 车头前方 0.05 m 内是否压到东西 |
+
+其余���型（`imu`）直接由车身四元数给出 yaw/pitch/roll。
+"""
+from __future__ import annotations
+
+import math
+from typing import Dict, List, Tuple
+
+import numpy as np
+
+
+def yaw_of(qpos, idx: int) -> float:
+    """从 free joint 的四元数取 yaw（绕 z）。"""
+    w, x, y, z = (float(qpos[idx]), float(qpos[idx + 1]),
+                  float(qpos[idx + 2]), float(qpos[idx + 3]))
+    return math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+
+
+def imu_rpy(qpos, idx: int) -> Tuple[float, float, float]:
+    """四元数 → (roll, pitch, yaw)，单位弧度。"""
+    w, x, y, z = (float(qpos[idx]), float(qpos[idx + 1]),
+                  float(qpos[idx + 2]), float(qpos[idx + 3]))
+    sinr = 2.0 * (w * x + y * z)
+    cosr = 1.0 - 2.0 * (x * x + y * y)
+    roll = math.atan2(sinr, cosr)
+    sinp = 2.0 * (w * y - z * x)
+    pitch = math.asin(max(-1.0, min(1.0, sinp)))
+    yaw = math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+    return roll, pitch, yaw
+
+
+class SensorReader:
+    """按端口名读传感器。真实几何计算，不造假值。"""
+
+    MAX_RANGE = 2.0            # 超过这个就当「没东西」（FTC 常见 2 m 级）
+
+    def __init__(self, world, alliance: str, sim_to_kind: Dict[str, str]):
+        self.w = world
+        self.alliance = alliance
+        self.sim_to_kind = sim_to_kind
+
+    # ------------------------------------------------------------ 几何辅助
+    def _robot(self):
+        for key, rob in self.w.robots.items():
+            if rob.alliance == self.alliance:
+                return key, rob
+        return None, None
+
+    def _pose(self, rob) -> Tuple[np.ndarray, float]:
+        p = self.w.data.xpos[rob.body]
+        qa = self.w._qpos_adr(rob.body)
+        yaw = yaw_of(self.w.data.qpos, qa + 3)
+        return np.array([float(p[0]), float(p[1])]), yaw
+
+    def _cast(self, origin: np.ndarray, direction: np.ndarray) -> float:
+        """沿 direction 做 raycast 到最近的碰撞体，返回米。"""
+        import mujoco
+        pnt = np.array([origin[0], origin[1], 0.10])
+        vec = np.array([direction[0], direction[1], 0.0])
+        geomid = np.zeros(1, dtype=np.int32)
+        dist = mujoco.mj_ray(self.w.model, self.w.data, pnt, vec,
+                             None, 1, -1, geomid)
+        if dist < 0:
+            return float(self.MAX_RANGE)
+        return float(min(dist, self.MAX_RANGE))
+
+    # ------------------------------------------------------------ 主入口
+    def read(self, sim_names: List[str]) -> List[float]:
+        _key, rob = self._robot()
+        if rob is None:
+            return [0.0] * len(sim_names)
+        pos, yaw = self._pose(rob)
+        fwd = np.array([math.cos(yaw), math.sin(yaw)])
+        out: List[float] = []
+        for sim in sim_names:
+            kind = self.sim_to_kind.get(sim, "")
+            if kind == "distance":
+                out.append(self._cast(pos + 0.25 * fwd, fwd))
+            elif kind == "touch":
+                out.append(1.0 if self._cast(pos + 0.25 * fwd, fwd) < 0.06
+                           else 0.0)
+            elif kind == "color":
+                out.append(self._color_near(pos, fwd))
+            elif kind == "imu":
+                qa = self.w._qpos_adr(rob.body)
+                roll, pitch, yw = imu_rpy(self.w.data.qpos, qa + 3)
+                out.extend([yw, pitch, roll])
+            else:
+                out.append(0.0)
+        return out
+
+    def _color_near(self, pos: np.ndarray, fwd: np.ndarray) -> float:
+        """车头前方最近的球决定颜色：花粉黄 / 花蜜红蓝 / 地面灰。"""
+        probe = pos + 0.30 * fwd
+        best, bd = None, 0.35
+        for bid, rec in self.w.elements.items():
+            if rec.get("carried") or rec.get("disabled"):
+                continue
+            p = self.w.data.xpos[bid]
+            d = math.hypot(float(p[0]) - probe[0], float(p[1]) - probe[1])
+            if d < bd:
+                best, bd = rec["kind"], d
+        if best is None:
+            return 0.5                       # 地面灰
+        if best == "POLLEN":
+            return 1.0                       # 黄
+        return 0.0 if best.endswith("red") else 0.3

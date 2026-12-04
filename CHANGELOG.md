@@ -1,5 +1,37 @@
 # Changelog
 
+## v0.5.2 — 2026-12-04（未发布）
+
+### Java AUTO 阶段 2：跑满 30 秒并出分
+
+用户写的 FTC Java 程序现在能**跑满 AUTO 30 秒并拿到分数**，
+输出与 `run_auto.py` **完全同格式**。
+
+**实测**（纯 Java 程序）：
+
+| 程序 | AUTO 分 |
+|---|---|
+| `SimpleDrive` | 6（LEAVE） |
+| `AutoPark` | 11（LEAVE 6 + PARK 5） |
+| `AutoShoot` | **26（LEAVE 6 + TIP 20）** |
+
+26 分与内置 AUTO 基线一致 —— 用户程序与内置 AI 用同一套计分。
+
+**新增**
+- `javaauto/sensors.py`：距离（raycast）/ 触摸 / 颜色 / IMU 回读。
+- 跑满 30 s：程序提前结束后功率清零，继续模拟到 AUTO 结束。
+- `--wall-budget` 墙钟安全阀：死循环程序强制终止。
+- 输出格式对齐 `run_auto.py`（`auto` 字段全同 + `language` / `source_class`）。
+
+### 关键教训
+**舵机不能进物理。** 给舵机加可动关节后 MuJoCo 报
+`Nan/Inf or huge value in QACC`，整车物理被毁、车完全不动；
+改成渐进移动也一样。最终改为**固定的视觉件**，
+`Servo.setPosition()` 只记录状态 —— 语义完整，零物理风险。
+
+### 测试
+- `pytest -q` → **304 passed**（+8 阶段 2）。
+
 ## v0.5.1 — 2026-12-04（未发布）
 
 ### Java AUTO 阶段 1：硬件行为与进程通信

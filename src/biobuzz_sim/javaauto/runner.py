@@ -76,6 +76,10 @@ class JavaMatch:
         self.tick = 0
         self.java_exited = False
         self.trace = []
+        self.java_done = False
+        self.timed_out = False
+        self._last_motors = []
+        self._last_servos = []
         self.java_stdout = ""
         self.java_stderr = ""
 
@@ -128,7 +132,8 @@ class JavaMatch:
             text=True, encoding="utf-8", errors="replace")
 
     # ------------------------------------------------------------ 主循环
-    def run(self, max_seconds: float = AUTO_SECONDS) -> dict:
+    def run(self, max_seconds: float = AUTO_SECONDS,
+            wall_budget: float = 180.0) -> dict:
         from biobuzz_sim.match.runner import MatchRunner
 
         bus = SharedBus(self.bus_dir)
@@ -161,6 +166,8 @@ class JavaMatch:
                 inner(dt)
             self._apply_mecanum(w_ref[0])
         w_ref = [m.world]
+        m.auto_alliance = self.alliance
+        m_holder = [m]
         m.world.controller = _ctrl
         # 必须先写一帧 state：否则 Java 读到的 opmode_active=0，
         # sleep() 的 while 条件立刻失败，车只动一下就停
@@ -175,25 +182,32 @@ class JavaMatch:
             steps_per_tick = max(1, int(round(CTRL_DT / ts)))
 
             while m.clock.t < max_seconds and m.clock.phase == "AUTO":
-                cmd = self._wait_cmd(bus, prev_seq)
-                if cmd is None:
-                    break
-                prev_seq = cmd["seq"]
-                if cmd["finished"]:
-                    break
-                self._apply_cmd(w, cmd)
+                if not self.java_done:
+                    cmd = self._wait_cmd(bus, prev_seq)
+                    if cmd is None:
+                        # 程序结束/崩溃 —— 之后的 30 s 里功率保持 0
+                        self.java_done = True
+                        self._vx = self._wz = 0.0
+                    else:
+                        prev_seq = cmd["seq"]
+                        if cmd["finished"]:
+                            self.java_done = True
+                        self._apply_cmd(w, cmd)
                 for _ in range(steps_per_tick):
                     m.step(ts)
                 ticks += 1
                 self._record_trace(w)
                 self._write_state(bus, w, m)
-                if time.perf_counter() - t_start > 120.0:
-                    break       # 安全阀：模拟不该比真实慢太多
+                if time.perf_counter() - t_start > wall_budget:
+                    # 硬超时：程序的 sleep 走模拟时钟，如果它陷入
+                    # 「不调 sleep 的死循环」，模拟时间就不会推进，
+                    # 这里按墙钟兜底并强杀子进程。
+                    self.timed_out = True
+                    if self.proc is not None and self.proc.poll() is None:
+                        self.proc.kill()
+                    break
         finally:
-            try:
-                m.close()
-            except Exception:      # noqa: BLE001
-                pass
+            pass
             if self.proc is not None:
                 try:
                     out, err = self.proc.communicate(timeout=10)
@@ -205,7 +219,16 @@ class JavaMatch:
                     self.java_stdout = out or ""
                     self.java_stderr = err or ""
             m = None
-        return {"ticks": ticks, "trace": self.trace}
+        # AUTO 计分：复用本场 MatchRunner 的 auto_result（LEAVE / PARK / TIP）
+        auto = None
+        try:
+            auto = m_holder[0].auto_result() if m_holder[0] else None
+        except Exception as exc:                 # noqa: BLE001
+            auto = {"ok": False, "error": str(exc)}
+        return {"ticks": ticks, "trace": self.trace, "auto": auto,
+                "timed_out": self.timed_out,
+                "sim_seconds": round(float(m_holder[0].clock.t), 3)
+                if m_holder[0] else 0.0}
 
     def _wait_cmd(self, bus: SharedBus, prev_seq: int,
                   timeout: float = 10.0) -> Optional[dict]:
@@ -244,14 +267,86 @@ class JavaMatch:
 
     def _apply_cmd(self, w, cmd: dict) -> None:
         """把电机功率换算成 (vx, wz)，暂存起来等 controller 每步施加。"""
+        if cmd.get("finished"):
+            self._vx = self._wz = 0.0
+            self._last_motors = [0.0] * len(cmd["motors"])
+            return
+        self._last_motors = list(cmd["motors"])
+        self._last_servos = list(cmd.get("servos") or [])
         self._vx, self._wz = wheels_to_vx_wz(cmd["motors"])
 
     def _apply_mecanum(self, w) -> None:
-        """在 world.controller 回调里执行：真正驱动本方机器人。"""
+        """在 world.controller 回调里执行：驱动本方机器人 + 处理发射电机。
+
+        真实 FTC 里射门就是「发射电机转起来 → 球被甩出去」。
+        模拟器的弹道逻辑在 RobotExecutor._fire_one() 里（含真实弹道数学），
+        所以这里把「发射电机功率够大」翻译成一次 _fire_one()。
+        """
         for key, rob in w.robots.items():
             if rob.alliance != self.alliance:
                 continue
             w._apply_mecanum(rob, self._vx, 0.0, self._wz)
+            self._apply_servos(w, key)
+            self._maybe_fire_from_motor(w, key, rob)
+
+    def _apply_servos(self, w, key: str) -> None:
+        """舵机状态只在 Java/Python 侧记录，不写进物理。
+
+        2026-12-04 实测：给舵机加可动关节 + 直接写 qpos 会让 MuJoCo 报
+        「Nan/Inf or huge value in QACC」并毁掉整车物理；改成渐进移动也一样。
+        简化底盘是验证过最稳的组合，不该为视觉件引入新动力学。
+        舵机位置由 Java 侧 `Servo.getPosition()` 读回，语义完整，只是不影响物理。
+        """
+        self._servo_state = list(self._last_servos)
+
+    def _motor_index(self) -> dict:
+        """sim 端口名 → 它在 cmd.motors 里的下标（与 Java 侧同一排序）。"""
+        return {sim: i for i, sim in enumerate(self.motor_sim)}
+
+    def _launch_power(self) -> float:
+        """取发射电机的最大功率（0..1）。"""
+        best = 0.0
+        for sim, idx in self._motor_index().items():
+            if "launch" in sim and idx < len(self._last_motors):
+                best = max(best, abs(self._last_motors[idx]))
+        return best
+
+    def _maybe_fire_from_motor(self, w, key: str, rob) -> None:
+        """发射电机功率够大 → 触发一次真实弹道发射。"""
+        if not rob.carried:
+            return
+        lp = self._launch_power()
+        if not hasattr(self, "_dbg_fire"):
+            self._dbg_fire = 0
+        if lp >= 0.5 and self._dbg_fire < 5:
+            self._dbg_fire += 1
+            print(f"[FIRE-DBG] t={w.time:.2f} launch_power={lp:.2f} "
+                  f"carried={len(rob.carried)} motors={self._last_motors}",
+                  flush=True)
+        if lp < 0.5:
+            return
+        ex = getattr(self, "_exec", None)
+        if ex is None:
+            ex = self._make_executor(w, key)
+            if ex is None:
+                return
+            self._exec = ex
+        if w.time < ex.shot_gate.get(ex.alliance, 0.0):
+            return
+        try:
+            if ex._fire_one():
+                ex.shot_gate[ex.alliance] = w.time + 0.62
+                ex.shots += 1
+        except Exception:            # noqa: BLE001
+            pass
+
+    def _make_executor(self, w, key: str):
+        from biobuzz_sim.match.executor import RobotExecutor
+        try:
+            return RobotExecutor(w, key, np.random.default_rng(self.seed),
+                                 {"red": 0.0, "blue": 0.0})
+        except Exception:            # noqa: BLE001
+            return None
 
     def _write_state(self, bus: SharedBus, w, m) -> None:
         robot = None
@@ -274,7 +369,17 @@ class JavaMatch:
             # FTC 的 getCurrentPosition() 返回「刻度」：一圈 = 28 刻度
             # （goBILDA 5203 常用 28 线），这里按弧度换算。
             counts.append(angle / (2 * math.pi) * 28.0)
-        sensors = [0.0] * len(self.sensor_sim)
+        from biobuzz_sim.javaauto.sensors import SensorReader
+        if not hasattr(self, "_sens"):
+            kinds = {sim: kind for sim, kind in
+                     zip(self.sensor_sim,
+                         (self.cfg.get("sensors") or {}).values())}
+            # 更可靠：用配置里的 kind，按 sim 名对齐
+            kinds = {}
+            for name, spec in (self.cfg.get("sensors") or {}).items():
+                kinds[spec["sim"]] = spec.get("kind", "")
+            self._sens = SensorReader(w, self.alliance, kinds)
+        sensors = self._sens.read(self.sensor_sim)
         self.tick += 1
         bus.write_state(tick=self.tick,
                         sim_time=float(w.time),

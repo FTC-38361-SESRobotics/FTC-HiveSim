@@ -89,6 +89,8 @@ def main(argv=None) -> int:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--json", default=None, help="结果写入这个文件")
     ap.add_argument("--keep", action="store_true", help="保留临时目录")
+    ap.add_argument("--wall-budget", type=float, default=180.0,
+                    help="墙钟安全阀（秒）：程序死循环时强杀")
     args = ap.parse_args(argv)
 
     from biobuzz_sim.jarobot import port_config_check
@@ -122,7 +124,8 @@ def main(argv=None) -> int:
         main_cls = _guess_class(java_path)
         print(f"   主类：{main_cls}")
 
-        result = _run_match(cfg, args.seed, tmp, classes, main_cls)
+        result = _run_match(cfg, args.seed, tmp, classes, main_cls,
+                            java_path, args.wall_budget)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         if args.json:
             Path(args.json).write_text(
@@ -144,12 +147,13 @@ def _guess_class(java: Path) -> str:
     return f"{pkg.group(1)}.{name}" if pkg else name
 
 
-def _run_match(cfg, seed, tmp, classes, main_cls) -> dict:
+def _run_match(cfg, seed, tmp, classes, main_cls, main_java=None,
+               wall_budget=180.0) -> dict:
     """主循环：MuJoCo 步进 ↔ Java 步进。"""
     from biobuzz_sim.javaauto.runner import JavaMatch
 
     match = JavaMatch(cfg, seed, main_cls, tmp / "bus", classes)
-    info = match.run()
+    info = match.run(wall_budget=wall_budget)
     proc = match.proc
     out = getattr(match, "java_stdout", "") or ""
     err = getattr(match, "java_stderr", "") or ""
@@ -161,8 +165,22 @@ def _run_match(cfg, seed, tmp, classes, main_cls) -> dict:
         import math as _m
         moved = _m.hypot(trace[-1]["x"] - trace[0]["x"],
                          trace[-1]["y"] - trace[0]["y"])
+    # 与 run_auto.py 同格式：顶层 {auto, match}；auto 里字段完全一致，
+    # 只是把「程序」换成上传的 Java 文件。
+    auto = info.get("auto")
+    if isinstance(auto, dict):
+        auto = dict(auto)
+        auto["file"] = str(Path(main_java).resolve())
+        auto["program"] = Path(main_java).stem
+        auto["mode"] = "auto_only"
+        auto["language"] = "java"
+        auto["source_class"] = main_cls
+        auto["timed_out"] = info.get("timed_out", False)
     return {"ok": ok, "ticks": info.get("ticks", 0),
-            "moved_m": round(moved, 4), "trace": trace[-12:],
+            "moved_m": round(moved, 4),
+            "sim_seconds": info.get("sim_seconds", 0.0),
+            "auto": auto,
+            "trace": trace[-12:],
             "returncode": None if proc is None else proc.returncode,
             "stdout": (out or "")[-2000:],
             "stderr": (err or "")[-2000:]}

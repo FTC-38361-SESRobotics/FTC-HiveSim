@@ -273,7 +273,86 @@ javac（UTF-8）→ java biobuzz.JavaLauncher
 
 ---
 
-## 9. 阶段 0 的边界
+## 9. 阶段 2：跑满 30 秒并出分（已完成）
+
+### 9.1 用法与输出
+
+```bash
+python run_java_auto.py examples/java/AutoShoot.java \
+    --config examples/java/robot_config_A.yaml --json logs/out.json
+```
+
+输出**与 `run_auto.py` 同格式**（顶层 `auto` / `match`）：
+
+```json
+{
+  "sim_seconds": 30.0,
+  "auto": {
+    "auto_points": 26,
+    "breakdown": {"leave": 2, "leave_points": 6,
+                  "park": 0, "park_points": 0,
+                  "tips": 1, "tip_points": 20},
+    "language": "java", "mode": "auto_only",
+    "events": [...], "errors": []
+  }
+}
+```
+
+### 9.2 实测成绩（纯 Java 写的程序）
+
+| 程序 | AUTO 分 | 说明 |
+|---|---|---|
+| `SimpleDrive` | 6 | 两车 LEAVE |
+| `AutoPark` | 11 | LEAVE 6 + PARK 5 |
+| **`AutoShoot`** | **26** | LEAVE 6 + **TIP 20（一次翻转）** |
+
+26 分与内置 AUTO 程序基线一致 —— 用户程序与内置 AI 用同一套计分。
+
+### 9.3 传感器回读（`javaauto/sensors.py`）
+
+| 类型 | 算法 |
+|---|---|
+| `distance` | MuJoCo raycast（车头前方 0.25 m 起） |
+| `touch` | 同上，距离 < 6 cm 判为按下 |
+| `color` | 车头前方 30 cm 内最近的球决定（花粉/花蜜/地面） |
+| `imu` | 车身四元数 → yaw / pitch / roll |
+
+### 9.4 伺服（重要约束）
+
+**舵机是固定的视觉件，不进物理。**
+
+2026-12-04 实测：给舵机加可动关节后，MuJoCo 报
+`Nan/Inf or huge value in QACC`，**整车物理被毁，车完全不动**；
+改成渐进移动也一样。简化底盘是验证过最稳的组合，
+不该为视觉件引入新动力学。
+
+所以 `Servo.setPosition()` 只记录状态、`getPosition()` 原样读回，
+语义完整但不影响物理与计分。测试
+`test_servo_joints_are_visual_only` / `test_robot_drives_after_servo_addition`
+锁死这一点。
+
+### 9.5 超时
+
+| 机制 | 行为 |
+|---|---|
+| 模拟时钟 | `sleep()` 走模拟时间，程序写多少就推进多少 |
+| 跑满 30 s | 程序提前结束后功率清零，**继续模拟到 AUTO 结束** |
+| 墙钟安全阀 | `--wall-budget 180`：程序陷入不 `sleep` 的死循环时强杀 |
+
+### 9.6 一个必须知道的设计事实
+
+模拟器的发射**不是「电机一转就出一个球」**，而是真实弹道：
+车的位置与朝向决定球能否进格。实测：
+
+- 站位 (−0.62, **1.27**) 处有北墙障碍，车心最多到 y≈1.05
+- 从 (−0.68, 1.05) 射，55° 弹道裕度只有 +0.085 —— 打不进
+- 从 **(−1.20, 1.05)** 射，裕度 +0.525 —— 一次进格并翻转
+
+这是真实 FTC 里「站位」之所以重要的原因，程序必须考虑。
+
+---
+
+## 10. 阶段 0 的边界
 
 ✅ 本阶段做：
 
