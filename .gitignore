@@ -23,3 +23,6 @@ Thumbs.db
 logs/
 *.png
 !docs/images/*.png
+MUJOCO_LOG.TXT
+_rnd.png
+classes/
