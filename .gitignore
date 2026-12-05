@@ -26,3 +26,5 @@ logs/
 MUJOCO_LOG.TXT
 _rnd.png
 classes/
+smoke_log.txt
+*.spec
