@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.7.0 — 2026-12-05
+
+### 观赛窗 / Java AUTO / 正式发布
+
+- 共享相机预设 + HUD 事件文案；画面固定 960×640 letterbox，拖窗不拉伸、不重建 Renderer
+- Java 双车 `DualShoot`、整场接力、投篮路径门控；控制中心入口对齐
+- HIVE 翻转观赛时长 2.5 s（冷却 0.5 s）
+- `FTC_TRACE_CMDS` 写日志前自动 `mkdir logs/`
+- 公开仓 README 去本地工作流引用；忽略 MuJoCo 运行产物
+
+### 验证
+- formal ver：322+ 通过；Java AUTO 相关复测通过（确定性用例偶发重跑一次）
+
 ## v0.6.0 — 2026-12-05
 
 ### 三个可视化缺陷修复（用户逐条指出）
