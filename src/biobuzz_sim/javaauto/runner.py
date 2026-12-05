@@ -358,7 +358,9 @@ class JavaMatch:
             if __import__("os").environ.get("FTC_TRACE_CMDS"):
                 import json as _j
                 from pathlib import Path as _P
-                _P("logs/_cmds.json").write_text(
+                _log = _P("logs")
+                _log.mkdir(parents=True, exist_ok=True)
+                (_log / "_cmds.json").write_text(
                     _j.dumps(self._cmd_log), encoding="utf-8")
 
             return {"ticks": ticks, "trace": self.trace, "auto": auto,
