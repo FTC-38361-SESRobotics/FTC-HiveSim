@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.5.4 — 2026-12-05
+
+### 双击即看的实时可视化
+新增 **`view_java_auto.bat`**：双击就打开实时 3D 窗口跑默认示例
+（`AutoShoot.java` + 红队配置 + 2 倍速）。
+
+也可以在命令行传参：
+
+```powershell
+# PowerShell：整条写一行，或换行用反引号 ` （不是反斜杠 \）
+python run_java_auto_view.py examples/java/AutoShoot.java --config examples/java/robot_config_A.yaml --speed 2
+```
+
+之前文档里的多行示例用的是 Bash 的 `\` 续行，在 PowerShell 里会报
+「一元运算符"--"后面缺少表达式」。`.bat` 就是为了绕开这个坑。
+
 ## v0.5.3 — 2026-12-04（未发布）
 
 ### 实时可视化运行（用户要求：不靠脚本核实结果）
