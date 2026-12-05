@@ -49,11 +49,19 @@ class SensorReader:
         self.sim_to_kind = sim_to_kind
 
     # ------------------------------------------------------------ 几何辅助
-    def _robot(self):
+    def _robot(self, preferred: str | None = None):
+        if preferred and preferred in self.w.robots:
+            rob = self.w.robots[preferred]
+            if rob.alliance == self.alliance:
+                return preferred, rob
         for key, rob in self.w.robots.items():
             if rob.alliance == self.alliance:
                 return key, rob
         return None, None
+
+    def _car_from_sim(self, sim: str) -> str | None:
+        from biobuzz_sim.javaauto.runner import car_key_from_sim
+        return car_key_from_sim(sim)
 
     def _pose(self, rob) -> Tuple[np.ndarray, float]:
         p = self.w.data.xpos[rob.body]
@@ -75,14 +83,19 @@ class SensorReader:
 
     # ------------------------------------------------------------ 主入口
     def read(self, sim_names: List[str]) -> List[float]:
-        _key, rob = self._robot()
-        if rob is None:
-            return [0.0] * len(sim_names)
-        pos, yaw = self._pose(rob)
-        fwd = np.array([math.cos(yaw), math.sin(yaw)])
         out: List[float] = []
         for sim in sim_names:
             kind = self.sim_to_kind.get(sim, "")
+            car = self._car_from_sim(sim)
+            _key, rob = self._robot(car)
+            if rob is None:
+                if kind == "imu":
+                    out.extend([0.0, 0.0, 0.0])
+                else:
+                    out.append(0.0)
+                continue
+            pos, yaw = self._pose(rob)
+            fwd = np.array([math.cos(yaw), math.sin(yaw)])
             if kind == "distance":
                 out.append(self._cast(pos + 0.25 * fwd, fwd))
             elif kind == "touch":

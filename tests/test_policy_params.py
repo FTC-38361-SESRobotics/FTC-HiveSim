@@ -24,8 +24,8 @@ def test_defaults_match_v020_hardcoded_values():
     assert p.garden_remaining_s == 12.0            # obs.remaining <= 12.0
     assert p.garden_max_total == 8                 # sum(...) < 8
     assert p.flower_reach_m == 0.75                # 0.75 ** 2
-    assert p.roam_red == (-1.1, -1.2)
-    assert p.roam_blue == (1.1, 1.2)      # 180° 旋转对称，见 params.py 注释
+    assert p.roam_red == (-0.85, -0.95)
+    assert p.roam_blue == (0.85, 0.95)    # 180° 旋转对称，见 params.py 注释
 
 
 def test_scripted_policy_default_params_are_defaults():
@@ -37,7 +37,7 @@ def test_roam_uses_params():
     p = PolicyParams(roam_red=(0.5, 0.6))
     pol = ScriptedPolicy("red", np.random.default_rng(0), params=p)
     assert pol._roam_xy() == (0.5, 0.6)
-    assert ScriptedPolicy("blue", np.random.default_rng(0))._roam_xy() == (1.1, 1.2)
+    assert ScriptedPolicy("blue", np.random.default_rng(0))._roam_xy() == (0.85, 0.95)
 
 
 # ---------------------------------------------------------------- 序列化

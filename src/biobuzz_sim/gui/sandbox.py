@@ -137,9 +137,14 @@ class Sandbox:
 
     # ------------------------------------------------ 相机
     def _init_camera(self):
+        from biobuzz_sim.gui.camera import OrbitCam
         c = self._up_cell()
-        self.cam = {"dist": 1.3, "azimuth": 205.0, "elevation": -6.0,
-                    "look": [float(c[0]), float(c[1]), float(c[2])]}
+        self.orbit = OrbitCam("red")
+        self.orbit.dist = 1.3
+        self.orbit.azimuth = 205.0
+        self.orbit.elevation = -6.0
+        self.orbit.look = [float(c[0]), float(c[1]), float(c[2])]
+        self.cam = self.orbit.to_dict()
 
     def _up_cell(self, alliance: str = "red") -> np.ndarray:
         up = self.m.up_cell_index(alliance)

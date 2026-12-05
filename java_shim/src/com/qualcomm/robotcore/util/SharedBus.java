@@ -56,6 +56,14 @@ public final class SharedBus {
         return state.getDouble(24);
     }
 
+    /**
+     * 与 Python {@code bus.py} 的 {@code STATE_HEADER} 对齐：
+     * {@code <iidddii>} = magic, tick, sim_time, elapsed, opmode_active,
+     * n_motor_state, acked_seq → 共 40 字节。电机编码器从 40 起。
+     */
+    public static final int STATE_HEADER_SIZE = 40;   // 4+4+8+8+8+4+4
+    public static final int ACKED_SEQ_OFFSET = 36;
+
     public int stateMotorCount() {
         return state.getInt(32);
     }
@@ -81,21 +89,24 @@ public final class SharedBus {
         if (state.getInt(0) != MAGIC) {
             return -1;
         }
-        int off = 36 + 8 * stateMotorCount();
-        return state.getInt(off);
+        // acked_seq 在文件头固定偏移 36，不在电机数组后面。
+        // 旧实现写成 36+8*n_motor，会读到编码器/传感器的位型，
+        // 偶发得到大正数 → waitNextTick 立刻放行 → 程序瞬间跑飞
+        // （2026-12-05 实测：AutoShoot 只留下 17 条自旋指令，车几乎不动）。
+        return state.getInt(ACKED_SEQ_OFFSET);
     }
 
     public double stateMotor(int i) {
-        return state.getDouble(36 + 8 * i);
+        return state.getDouble(STATE_HEADER_SIZE + 8 * i);
     }
 
     public int stateSensorCount() {
-        int off = 36 + 8 * stateMotorCount();
+        int off = STATE_HEADER_SIZE + 8 * stateMotorCount();
         return state.getInt(off);
     }
 
     public double stateSensor(int i) {
-        int off = 36 + 8 * stateMotorCount() + 4;
+        int off = STATE_HEADER_SIZE + 8 * stateMotorCount() + 4;
         return state.getDouble(off + 8 * i);
     }
 

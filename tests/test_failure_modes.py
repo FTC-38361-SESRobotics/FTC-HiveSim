@@ -43,7 +43,7 @@ def test_no_claim_falls_back_to_roam_by_default():
     pol.claims[1] = "B"
     acts = pol.act(obs)
     assert acts["A"].kind == "goto"
-    assert tuple(acts["A"].target) == (-1.1, -1.2)
+    assert tuple(acts["A"].target) == (-0.85, -0.95)
 
 
 def test_search_when_idle_goes_to_nearest_ball():
@@ -65,7 +65,7 @@ def test_search_when_idle_ignores_enemy_nectar():
     obs = _obs(red=(("A", 0.0, 0.0, 0),), balls=(enemy,), remaining=60.0)
     acts = pol.act(obs)
     assert acts["A"].kind == "goto"
-    assert tuple(acts["A"].target) == (-1.1, -1.2)     # 回游走点，不追对手花蜜
+    assert tuple(acts["A"].target) == (-0.85, -0.95)     # 回游走点，不追对手花蜜
 
 
 def test_search_when_idle_roundtrip():

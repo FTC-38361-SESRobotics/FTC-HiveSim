@@ -288,24 +288,52 @@ class RobotExecutor:
                     cells.add((i, j))
         return cells
 
+    def _clamp_goal(self, target: Tuple[float, float]) -> Tuple[float, float]:
+        """把目标收进场地内并落到空闲栅格，避免直冲墙角。"""
+        from . import rules
+        lim = rules.FIELD_HALF_M - rules.ROBOT_HALF_M - 0.12
+        x = float(np.clip(target[0], -lim, lim))
+        y = float(np.clip(target[1], -lim, lim))
+        nf = self.world.occ.nearest_free(x, y, max_r=1.2)
+        return (float(nf[0]), float(nf[1])) if nf is not None else (x, y)
+
     def _drive_to(self, target: Tuple[float, float], dt: float) -> None:
         w, r = self.world, self.robot
         pos = w.data.xpos[r.body]
         p2 = (float(pos[0]), float(pos[1]))
-        # 卡住恢复：倒车 0.7 s 再重新规划（球堆/墙角最常见）
+        yaw = w.robot_yaw(self.key)
+        goal = self._clamp_goal(target)
+
+        # 卡住恢复：贴墙时朝场心开，否则倒车；再重新规划
         if self.recover_t > 0.0:
             self.recover_t -= dt
-            w._apply_mecanum(r, -0.85, 0.0, 0.0)
+            outward = math.hypot(p2[0], p2[1])
+            if outward > 1.15:
+                inward = math.atan2(-p2[1], -p2[0])
+                err = (inward - yaw + math.pi) % (2 * math.pi) - math.pi
+                if abs(err) > 0.55:
+                    w._apply_mecanum(r, 0.0, 0.0, 3.5 if err > 0 else -3.5)
+                else:
+                    w._apply_mecanum(r, 0.75, 0.0,
+                                     float(np.clip(3.0 * err, -2.0, 2.0)))
+            else:
+                w._apply_mecanum(r, -0.75, 0.0, 0.0)
             return
+
         self.replan_t -= dt
         changed = (self.goal is None
-                   or math.hypot(target[0] - self.goal[0], target[1] - self.goal[1]) > 0.25)
+                   or math.hypot(goal[0] - self.goal[0],
+                                 goal[1] - self.goal[1]) > 0.25)
         if changed or self.replan_t <= 0 or not self.path:
-            path = w.occ.astar(p2, target, extra_blocked=self._other_robot_cells())
-            # 不做平滑：平滑会切角穿过 HIVE 框架/花，机器人顶住框架后反复倒车；
-            # A* 原始路径都落在空闲栅格上，纯跟踪走折线虽然慢一点，但不会卡死。
-            self.path = list(path) if path else [target]
-            self.goal = target
+            path = w.occ.astar(p2, goal, extra_blocked=self._other_robot_cells())
+            # 不做平滑：平滑会切角穿过 HIVE 框架/花。
+            # A* 失败时落到最近空闲格，绝不用原始墙角坐标硬开。
+            if path:
+                self.path = list(path)
+            else:
+                fb = w.occ.nearest_free(goal[0], goal[1], max_r=1.5) or goal
+                self.path = [fb]
+            self.goal = goal
             self.replan_t = 1.2
         want = pure_pursuit(self.path, p2, lookahead=0.30)
         if want is None:
@@ -331,21 +359,24 @@ class RobotExecutor:
         if sp > 1.35:
             v = v / sp * 1.35
 
-        # 球轮侧向没有滚动自由度：不能横移，只能"先转向、再前进"
-        yaw = w.robot_yaw(self.key)
+        # 球轮不能横移：大偏角先转；中等偏角边爬边转，避免原地空转
         heading = math.atan2(v[1], v[0])
         err = (heading - yaw + math.pi) % (2 * math.pi) - math.pi
-        if abs(err) > 0.5:
-            w._apply_mecanum(r, 0.0, 0.0, 6.0 if err > 0 else -6.0)
+        goal_dist = math.hypot(goal[0] - p2[0], goal[1] - p2[1])
+        if abs(err) > 0.85:
+            crawl = 0.12 if goal_dist > 0.45 else 0.0
+            w._apply_mecanum(r, crawl, 0.0, 4.0 if err > 0 else -4.0)
         else:
-            target = float(np.linalg.norm(v)) * max(0.0, math.cos(err))
-            # 加速度限制：轮速伺服瞬间给满会把车头抬起来（低底盘会蹭地、跳着走）
-            if target >= self.speed:
-                self.speed = min(target, self.speed + 2.5 * dt)
+            scale = max(0.0, math.cos(err))
+            if abs(err) > 0.45:
+                scale *= 0.45          # 中等偏角慢爬，减少打转
+            target_vx = float(np.linalg.norm(v)) * scale
+            if target_vx >= self.speed:
+                self.speed = min(target_vx, self.speed + 2.5 * dt)
             else:
-                self.speed = max(target, self.speed - 4.0 * dt)
+                self.speed = max(target_vx, self.speed - 4.0 * dt)
             w._apply_mecanum(r, self.speed, 0.0,
-                             float(np.clip(6.0 * err, -4.0, 4.0)))
+                             float(np.clip(5.0 * err, -3.5, 3.5)))
 
         adr = w._qvel_adr(r.body)
         spd = float(np.linalg.norm(w.data.qvel[adr:adr + 2]))
@@ -364,7 +395,7 @@ class RobotExecutor:
             self.prog_pos = p2
             self.prog_t = 0.0
         if self.stuck_t > 0.8:
-            self.recover_t = 0.7
+            self.recover_t = 0.85
             self.path = []
             self.goal = None
             self.replan_t = 0.0
@@ -443,5 +474,8 @@ class RobotExecutor:
 
     def _stop(self, turn: float = 0.0) -> None:
         self.speed = 0.0
-        wz = float(np.clip(8.0 * turn, -6.0, 6.0))
+        # 死区 + 降低增益，避免对准时左右打摆
+        if abs(turn) < math.radians(2.5):
+            turn = 0.0
+        wz = float(np.clip(4.5 * turn, -3.2, 3.2))
         self.world._apply_mecanum(self.robot, 0.0, 0.0, wz)

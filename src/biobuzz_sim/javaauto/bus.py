@@ -60,8 +60,9 @@ FLAG_FINISHED = 1
 CMD_HEADER = struct.Struct("<iii")       # magic, seq, n_motor
 STATE_HEADER = struct.Struct("<iidddii")  # magic, tick, sim_time, elapsed,
 #                                           opmode_active, n_motor_state,
-#                                           acked_seq
-STATE_ACK_OFFSET = 36 + 4   # acked_seq 在这里（n_motor_state 之后）
+#                                           acked_seq  → size 40；acked 在偏移 36
+STATE_ACK_OFFSET = 36         # acked_seq 固定在头里，不在电机数组之后
+STATE_MOTORS_OFFSET = 40      # = STATE_HEADER.size；与 Java SharedBus 对齐
 
 
 class SharedBus:

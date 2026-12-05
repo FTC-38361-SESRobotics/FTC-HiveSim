@@ -2,7 +2,7 @@
 
     python run_center.py
 
-左边是各个程序（沙盒 / 比赛 / 批量跑分 / AUTO 程序 / 测试 / 文档），
+左边是各个程序（沙盒 / 比赛 / 批量跑分 / AUTO JSON / Java AUTO / 测试 / 文档），
 右边是统一控制台，子进程的 stdout/stderr 实时回显。
 """
 from __future__ import annotations
@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional, Tuple
 
 BG = "#12161b"
 CARD = "#1a2028"
@@ -63,7 +63,70 @@ def env_report() -> list:
             rows.append((label, str(getattr(m, "__version__", "已安装")), True))
         except BaseException:             # noqa: BLE001
             rows.append((label, "缺失", False))
+    # JDK：Java AUTO 需要，缺失时卡片仍可用，但跑程序会失败并在控制台说明
+    try:
+        from biobuzz_sim.javaauto.env import find_jdk
+        jdk = find_jdk()
+        if jdk is not None:
+            rows.append(("JDK", jdk.name, True))
+        else:
+            rows.append(("JDK", "未找到", False))
+    except BaseException:                 # noqa: BLE001
+        rows.append(("JDK", "未检查", False))
     return rows
+
+
+def rel_or_abs(root: Path, path: str) -> Optional[str]:
+    """把用户填的路径收成相对仓库根的参数（跨盘则保留绝对路径）。"""
+    text = (path or "").strip()
+    if not text:
+        return None
+    full = Path(text)
+    if not full.is_absolute():
+        full = root / full
+    if not full.is_file():
+        return None
+    try:
+        return str(full.relative_to(root)).replace("\\", "/")
+    except ValueError:
+        return str(full)
+
+
+def java_example_paths(root: Path) -> Tuple[Optional[Path], Optional[Path]]:
+    """默认示例：优先双车 DualShoot + robot_config_AB.yaml。"""
+    d = root / "examples" / "java"
+    java = d / "DualShoot.java"
+    cfg = d / "robot_config_AB.yaml"
+    if not java.is_file():
+        java = d / "AutoShoot.java"
+    if not cfg.is_file():
+        cfg = d / "robot_config_A.yaml"
+    if not java.is_file():
+        javas = sorted(d.glob("*.java")) if d.is_dir() else []
+        java = javas[0] if javas else None
+    if not cfg.is_file():
+        cfgs = (sorted(d.glob("*.yaml")) + sorted(d.glob("*.yml"))) if d.is_dir() else []
+        cfg = cfgs[0] if cfgs else None
+    return (java if java and java.is_file() else None,
+            cfg if cfg and cfg.is_file() else None)
+
+
+def build_java_validate_cmd(java_rel: str, config_rel: str) -> List[str]:
+    return ["tools/robot_config.py", config_rel, "--java", java_rel]
+
+
+def build_java_run_cmd(java_rel: str, config_rel: str, seed: int,
+                       out: str, mode: str = "auto-only") -> List[str]:
+    return ["run_java_auto.py", java_rel, "--config", config_rel,
+            "--seed", str(seed), "--mode", mode, "--json", out]
+
+
+def build_java_view_cmd(java_rel: str, config_rel: str, seed: int,
+                        speed: float, hold_ticks: int = 4,
+                        mode: str = "auto-only") -> List[str]:
+    return ["run_java_auto_view.py", java_rel, "--config", config_rel,
+            "--seed", str(seed), "--speed", str(speed),
+            "--hold-ticks", str(hold_ticks), "--mode", mode]
 
 
 # ---------------------------------------------------------------- 进程管理
@@ -137,6 +200,11 @@ class ControlCenter:
         self.launcher = Launcher(self.root_path)
         self.env_rows = env_report()
         self.auto_file = tk.StringVar(value="")
+        self.java_file = tk.StringVar(value="")
+        self.java_config = tk.StringVar(value="")
+        self.java_speed = tk.StringVar(value="1")
+        self.java_view_mode = tk.StringVar(value="auto-only")
+        self.match_speed = tk.StringVar(value="1")
         self.seed_var = tk.StringVar(value="7")
         self.n_var = tk.StringVar(value="8")
         self.jobs_var = tk.StringVar(value="1")
@@ -144,7 +212,7 @@ class ControlCenter:
         self.opponent_var = tk.StringVar(value=OPPONENT_NAMES[0])
         self.status_var = tk.StringVar(value="就绪")
 
-        root.title("BIOBUZZ 控制中心 · 仿真 / 比赛 / AUTO 程序")
+        root.title("BIOBUZZ 控制中心 · 仿真 / 比赛 / AUTO / Java")
         root.configure(bg=BG)
         root.geometry("1180x760")
         root.minsize(900, 560)
@@ -246,6 +314,7 @@ class ControlCenter:
         self._card_eval(inner)
         self._card_search(inner)
         self._card_auto(inner)
+        self._card_java_auto(inner)
         self._card_tests(inner)
         self._card_docs(inner)
 
@@ -261,7 +330,7 @@ class ControlCenter:
     def _card_match(self, parent):
         body = self._card(parent, "AI 比赛（AI vs AI）",
                           "4 台车打完整 158 s：AUTO 30 s → 换场 8 s → TELEOP 120 s，"
-                          "带记分牌、RP 和相机。")
+                          "带记分牌、RP 和相机。窗口内可暂停 / 调速。")
         self._mk(body, "打开窗口", self.open_match, primary=True,
                  width=12).pack(side="left")
         self.tk.Label(body, text="seed", bg=CARD, fg=MUTED,
@@ -269,6 +338,15 @@ class ControlCenter:
         self.tk.Entry(body, textvariable=self.seed_var, width=5, bg=CARD_HI,
                       fg=FG, insertbackground=FG, relief="flat",
                       font=MONO).pack(side="left")
+        self.tk.Label(body, text="倍速", bg=CARD, fg=MUTED,
+                      font=(UI[0], 9)).pack(side="left", padx=(12, 4))
+        self.tk.Entry(body, textvariable=self.match_speed, width=4, bg=CARD_HI,
+                      fg=FG, insertbackground=FG, relief="flat",
+                      font=MONO).pack(side="left")
+        for s in ("0.5", "1", "2"):
+            self._mk(body, f"{s}×",
+                     lambda s=s: self.match_speed.set(s),
+                     width=4, small=True).pack(side="left", padx=2)
 
     # ---- 3. 批量跑分
     def _card_batch(self, parent):
@@ -340,11 +418,11 @@ class ControlCenter:
         self._mk(row, "搜索 + 留出验证", lambda: self.run_search(True),
                  width=17).pack(side="left", padx=6)
 
-    # ---- 6. AUTO
+    # ---- 6. AUTO JSON
     def _card_auto(self, parent):
-        body = self._card(parent, "AUTO 程序（上传）",
-                          "载入 JSON / YAML 例程：只跑前 30 s，或 AUTO + AI 整场。"
-                          "不支持 Java OpMode。")
+        body = self._card(parent, "AUTO 程序（JSON / YAML）",
+                          "载入声明式例程：只跑前 30 s，或 AUTO + AI 整场。"
+                          "真实 FTC Java 请用下方「Java AUTO」卡片。")
         tk = self.tk
         pick = tk.Frame(body, bg=CARD)
         pick.pack(fill="x")
@@ -369,7 +447,72 @@ class ControlCenter:
         self._mk(act2, "填示例", self.pick_example,
                  width=7).pack(side="left", padx=6)
 
-    # ---- 5. 测试
+    # ---- 7. Java AUTO
+    def _card_java_auto(self, parent):
+        body = self._card(
+            parent, "Java AUTO（FTC OpMode）",
+            "上传单个 .java + 端口映射 YAML。只跑 AUTO / 整场"
+            "（AUTO=Java，换场后 TELEOP=内置 AI）/ 实时观看。"
+            "一份 YAML 可映射 A+B；端口用途显式指定，不自动猜。")
+        tk = self.tk
+
+        row_j = tk.Frame(body, bg=CARD)
+        row_j.pack(fill="x")
+        tk.Label(row_j, text=".java", bg=CARD, fg=MUTED,
+                 font=(UI[0], 9), width=6, anchor="w").pack(side="left")
+        tk.Entry(row_j, textvariable=self.java_file, bg=CARD_HI, fg=FG,
+                 insertbackground=FG, relief="flat",
+                 font=MONO).pack(side="left", fill="x", expand=True)
+        self._mk(row_j, "浏览…", self.browse_java, width=7,
+                 small=True).pack(side="left", padx=(6, 0))
+
+        row_c = tk.Frame(body, bg=CARD)
+        row_c.pack(fill="x", pady=(4, 0))
+        tk.Label(row_c, text="YAML", bg=CARD, fg=MUTED,
+                 font=(UI[0], 9), width=6, anchor="w").pack(side="left")
+        tk.Entry(row_c, textvariable=self.java_config, bg=CARD_HI, fg=FG,
+                 insertbackground=FG, relief="flat",
+                 font=MONO).pack(side="left", fill="x", expand=True)
+        self._mk(row_c, "浏览…", self.browse_java_config, width=7,
+                 small=True).pack(side="left", padx=(6, 0))
+
+        act = tk.Frame(body, bg=CARD)
+        act.pack(fill="x", pady=(6, 0))
+        self._mk(act, "校验", self.validate_java, width=7).pack(side="left")
+        self._mk(act, "只跑 AUTO",
+                 lambda: self.run_java_auto(False),
+                 primary=True, width=11).pack(side="left", padx=4)
+        self._mk(act, "整场",
+                 lambda: self.run_java_auto(True),
+                 width=7).pack(side="left")
+        self._mk(act, "实时观看", self.open_java_view,
+                 width=10).pack(side="left", padx=4)
+
+        act2 = tk.Frame(body, bg=CARD)
+        act2.pack(fill="x", pady=(6, 0))
+        tk.Label(act2, text="倍速", bg=CARD, fg=MUTED,
+                 font=(UI[0], 9)).pack(side="left", padx=(0, 4))
+        tk.Entry(act2, textvariable=self.java_speed, width=4, bg=CARD_HI, fg=FG,
+                 insertbackground=FG, relief="flat",
+                 font=MONO).pack(side="left")
+        for s in ("0.5", "1", "2"):
+            self._mk(act2, f"{s}×",
+                     lambda s=s: self.java_speed.set(s),
+                     width=4, small=True).pack(side="left", padx=2)
+        tk.Label(act2, text="观赛", bg=CARD, fg=MUTED,
+                 font=(UI[0], 9)).pack(side="left", padx=(10, 4))
+        for val, lab in (("auto-only", "仅AUTO"), ("full", "整场")):
+            tk.Radiobutton(
+                act2, text=lab, variable=self.java_view_mode, value=val,
+                bg=CARD, fg=FG, selectcolor=CARD_HI, activebackground=CARD,
+                activeforeground=FG, font=(UI[0], 9),
+            ).pack(side="left", padx=2)
+        self._mk(act2, "填示例", self.pick_java_example,
+                 width=7).pack(side="left", padx=10)
+        tk.Label(act2, text="窗内调速/P暂停/1-5视角", bg=CARD, fg="#5b656f",
+                 font=(UI[0], 8)).pack(side="left")
+
+    # ---- 8. 测试
     def _card_tests(self, parent):
         body = self._card(parent, "运行测试",
                           "pytest -q：全部用例（约 2 分钟，含 AUTO 格式 / 解释器 / "
@@ -379,7 +522,7 @@ class ControlCenter:
         self._mk(body, "只跑 AUTO", self.run_tests_auto,
                  width=12).pack(side="left", padx=6)
 
-    # ---- 6. 文档 / 目录
+    # ---- 9. 文档 / 目录
     def _card_docs(self, parent):
         tk = self.tk
         body = self._card(parent, "文档与目录", "打开说明文档或直接跳到目录。")
@@ -387,6 +530,8 @@ class ControlCenter:
         r1.pack(fill="x")
         self._mk(r1, "AUTO 文档", lambda: self.open_path("docs/AUTO_PROGRAMS.md"),
                  width=11).pack(side="left")
+        self._mk(r1, "Java AUTO", lambda: self.open_path("docs/JAVA_AUTO.md"),
+                 width=10).pack(side="left", padx=6)
         self._mk(r1, "比赛模式", lambda: self.open_path("docs/MATCH.md"),
                  width=9).pack(side="left", padx=6)
         r2 = tk.Frame(body, bg=CARD)
@@ -464,8 +609,16 @@ class ControlCenter:
         self.launcher.run("HIVE 沙盒", ["run.py"], gui=True)
 
     def open_match(self):
-        self.launcher.run("比赛", ["run_match.py", "--seed",
-                                   str(self._in(self.seed_var, 7))], gui=True)
+        try:
+            speed = float(str(self.match_speed.get()).strip() or "1")
+        except ValueError:
+            speed = 1.0
+        speed = max(0.1, min(speed, 10.0))
+        self.launcher.run(
+            "比赛",
+            ["run_match.py", "--seed", str(self._in(self.seed_var, 7)),
+             "--speed", str(speed)],
+            gui=True)
 
     def run_batch(self):
         n = max(1, self._in(self.n_var, 8))
@@ -543,6 +696,95 @@ class ControlCenter:
         self.launcher.run("AUTO 窗口", [
             "run_match.py", "--auto", *args, "--mode", mode,
             "--seed", str(self._in(self.seed_var, 7))], gui=True)
+
+    def java_dir(self) -> Path:
+        cand = self.root_path / "examples" / "java"
+        return cand if cand.is_dir() else self.root_path
+
+    def browse_java(self):
+        from tkinter import filedialog
+        path = filedialog.askopenfilename(
+            title="选择 FTC Java AUTO 程序",
+            initialdir=str(self.java_dir()),
+            filetypes=[("Java 源文件", "*.java"), ("所有文件", "*.*")])
+        if path:
+            self.java_file.set(path)
+
+    def browse_java_config(self):
+        from tkinter import filedialog
+        path = filedialog.askopenfilename(
+            title="选择端口映射 YAML",
+            initialdir=str(self.java_dir()),
+            filetypes=[("端口配置", "*.yaml *.yml"), ("所有文件", "*.*")])
+        if path:
+            self.java_config.set(path)
+
+    def pick_java_example(self):
+        java, cfg = java_example_paths(self.root_path)
+        if java is None or cfg is None:
+            self._log("warn", "Java AUTO",
+                      "找不到示例（examples/java/AutoShoot.java + "
+                      "robot_config_A.yaml）")
+            return
+        self.java_file.set(str(java))
+        self.java_config.set(str(cfg))
+        self._log("sys", "Java AUTO",
+                  f"已填入示例：{java.name} + {cfg.name}")
+
+    def _java_paths(self) -> Optional[Tuple[str, str]]:
+        java_rel = rel_or_abs(self.root_path, self.java_file.get())
+        cfg_rel = rel_or_abs(self.root_path, self.java_config.get())
+        if java_rel is None:
+            self._log("warn", "Java AUTO",
+                      "先选 .java（或点「填示例」）")
+            return None
+        if cfg_rel is None:
+            self._log("warn", "Java AUTO",
+                      "先选端口映射 YAML（或点「填示例」）")
+            return None
+        return java_rel, cfg_rel
+
+    def validate_java(self):
+        paths = self._java_paths()
+        if paths is None:
+            return
+        java_rel, cfg_rel = paths
+        self.launcher.run(
+            "Java 校验", build_java_validate_cmd(java_rel, cfg_rel))
+
+    def run_java_auto(self, full: bool = False):
+        paths = self._java_paths()
+        if paths is None:
+            return
+        java_rel, cfg_rel = paths
+        seed = self._in(self.seed_var, 7)
+        mode = "full" if full else "auto-only"
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        out = f"logs/java_{'full' if full else 'auto'}_{stamp}.json"
+        title = "Java 整场" if full else "Java AUTO"
+        self.launcher.run(
+            title,
+            build_java_run_cmd(java_rel, cfg_rel, seed, out, mode=mode))
+
+    def open_java_view(self):
+        paths = self._java_paths()
+        if paths is None:
+            return
+        java_rel, cfg_rel = paths
+        seed = self._in(self.seed_var, 7)
+        try:
+            speed = float(str(self.java_speed.get()).strip() or "1")
+        except ValueError:
+            speed = 1.0
+        speed = max(0.1, min(speed, 10.0))
+        mode = str(self.java_view_mode.get() or "auto-only")
+        if mode not in ("auto-only", "full"):
+            mode = "auto-only"
+        self.launcher.run(
+            "Java 实时",
+            build_java_view_cmd(java_rel, cfg_rel, seed, speed,
+                                hold_ticks=4, mode=mode),
+            gui=True)
 
     def run_eval(self, n: int):
         jobs = max(1, self._in(self.jobs_var, 4))

@@ -49,16 +49,10 @@ ROOT = Path(__file__).resolve().parent
 
 W, H = 960, 640
 
-
-# ---------------------------------------------------------------- 相机
-class OrbitCam:
-    """与 sandbox 同款轨道相机。"""
-
-    def __init__(self):
-        self.dist = 3.6
-        self.azimuth = 70.0
-        self.elevation = -38.0
-        self.look = [0.0, 0.0, 0.35]
+from biobuzz_sim.gui.camera import (  # noqa: E402
+    OrbitCam, PRESET_ORDER, bind_orbit_mouse, letterbox_image, render_rgb,
+)
+from biobuzz_sim.gui.theme import BG, BTN_BG, BTN_ON, FG, MUTED  # noqa: E402
 
 
 def _make_renderer(model, w: int, h: int):
@@ -66,37 +60,35 @@ def _make_renderer(model, w: int, h: int):
     return mujoco.Renderer(model, height=h, width=w)
 
 
-def _render(w, renderer, cam: OrbitCam):
-    """和 sandbox 的 render() 一模一样。"""
-    import mujoco
-    c = mujoco.MjvCamera()
-    c.distance = cam.dist
-    c.azimuth = cam.azimuth
-    c.elevation = cam.elevation
-    c.lookat[:] = cam.look
-    renderer.update_scene(w.data, camera=c)
-    try:
-        renderer.scene.flags[mujoco.mjtRndFlag.mjRND_CULL_FACE] = 0
-    except Exception:            # noqa: BLE001
-        pass
-    return renderer.render()
+def _render(world, renderer, cam: OrbitCam):
+    return render_rgb(renderer, world.data, cam, world=world)
 
 
 # ---------------------------------------------------------------- 主循环
 def _step_match(m, jm, bus, prev_seq, steps_per_tick, hold_ticks):
-    """推进一个控制批次；返回新的 prev_seq。"""
-    cmd = None
+    """推进一个控制批次；返回新的 prev_seq。
+
+    注意：等 cmd 的超时不能太短。旧默认 0.02 s 在渲染卡顿时会误判
+    Java 已结束，车停在半路（2026-12-05）。
+    """
     if not jm.java_done:
-        cmd = jm._wait_cmd(bus, prev_seq, timeout=0.02)
-        if cmd is None:
+        # 进程已退 → 结束；否则多等一会拿指令
+        if jm.proc is not None and jm.proc.poll() is not None:
             jm.java_done = True
+            jm.java_exited = True
             jm._vx = jm._wz = 0.0
+            jm._cmd_by_car = {}
         else:
-            prev_seq = cmd["seq"]
-            jm._acked_seq = cmd["seq"]
-            if cmd["finished"]:
-                jm.java_done = True
-            jm._apply_cmd(m.world, cmd)
+            cmd = jm._wait_cmd(bus, prev_seq, timeout=2.0)
+            if cmd is None:
+                # 暂时没新指令：本批用上一拍功率继续推（追赶模式），不宣告结束
+                pass
+            else:
+                prev_seq = cmd["seq"]
+                jm._acked_seq = cmd["seq"]
+                if cmd["finished"]:
+                    jm.java_done = True
+                jm._apply_cmd(m.world, cmd)
     jm._driving = True
     for _ in range(steps_per_tick * hold_ticks):
         m.step(float(m.world.model.opt.timestep))
@@ -106,7 +98,8 @@ def _step_match(m, jm, bus, prev_seq, steps_per_tick, hold_ticks):
 
 
 
-def _build_match(cfg, seed, java_class, bus_dir, classes, visuals: bool):
+def _build_match(cfg, seed, java_class, bus_dir, classes, visuals: bool,
+                 mode: str = "auto_only"):
     import numpy as np
     from biobuzz_sim.javaauto.bus import SharedBus
     from biobuzz_sim.javaauto.runner import JavaMatch
@@ -121,7 +114,9 @@ def _build_match(cfg, seed, java_class, bus_dir, classes, visuals: bool):
     rng = np.random.default_rng(seed)
     m = MatchRunner(seed=seed, visuals=visuals,
                     policies={"red": _Null(),
-                              "blue": ScriptedPolicy("blue", rng)})
+                              "blue": ScriptedPolicy("blue", rng)},
+                    auto_only=(mode == "auto_only"),
+                    auto_alliance="red")
     bus_dir.mkdir(parents=True, exist_ok=True)
     jm = JavaMatch(cfg, seed, java_class, bus_dir, classes)
     jm.attach(m.world, m)
@@ -130,87 +125,217 @@ def _build_match(cfg, seed, java_class, bus_dir, classes, visuals: bool):
     jm._write_state(bus, m.world, m)
     jm._world_ref = m.world
     jm.start_java()
-    return m, jm, bus
+    return m, jm, bus, rng
+
+
+def _handoff_to_ai(m, jm, bus, rng):
+    """AUTO 结束：停 Java 覆盖，用户联盟交回内置 AI。"""
+    from biobuzz_sim.match.policies import ScriptedPolicy
+    jm._java_driving = False
+    jm._vx = jm._wz = 0.0
+    jm._cmd_by_car = {}
+    jm._write_state(bus, m.world, m)
+    jm._await_java_exit(timeout=8.0)
+    jm._collect_java()
+    m.policies["red"] = ScriptedPolicy("red", rng)
 
 
 def _run_gui(cfg, seed, java_class, bus_dir, classes, speed: float,
-             until: float, hold_ticks: int) -> dict:
+             until: float, hold_ticks: int, mode: str = "auto_only") -> dict:
     import tkinter as tk
 
     from PIL import Image, ImageTk
 
-    m, jm, bus = _build_match(cfg, seed, java_class, bus_dir, classes, True)
+    m, jm, bus, rng = _build_match(
+        cfg, seed, java_class, bus_dir, classes, True, mode=mode)
     w = m.world
     ts = float(w.model.opt.timestep)
     steps_per_tick = max(1, int(round(0.004 / ts)))
-
     root = tk.Tk()
-    root.title("BIOBUZZ · Java AUTO 实时可视化")
-    canvas = tk.Canvas(root, width=W, height=H, bg="#14181d",
+    title = "BIOBUZZ · Java 整场观赛" if mode == "full" else "BIOBUZZ · Java AUTO"
+    root.title(title)
+    root.configure(bg=BG)
+
+    bar = tk.Frame(root, bg=BG)
+    bar.pack(fill="x", padx=6, pady=(6, 0))
+    canvas = tk.Canvas(root, width=W, height=H, bg="#000000",
                        highlightthickness=0)
-    canvas.pack()
+    canvas.pack(fill="both", expand=True)
     info = tk.StringVar(value="准备中…")
-    tk.Label(root, textvariable=info, anchor="w", bg="#14181d",
-             fg="#cfd8e3", font=("Consolas", 10)).pack(fill="x")
+    tk.Label(root, textvariable=info, anchor="w", bg=BG,
+             fg=FG, font=("Consolas", 10)).pack(fill="x")
 
     renderer = _make_renderer(w.model, W, H)
-    cam = OrbitCam()
-    photo_ref = {"photo": None, "item": None}
-    state = {"prev_seq": -1, "t0": time.perf_counter(), "done": False,
-             "last": time.perf_counter(), "frames": 0}
+    cam = OrbitCam("overview")
+    photo_ref = {"photo": None, "item": None, "rgb": None}
+    state = {
+        "prev_seq": -1,
+        "t0": time.perf_counter(),
+        "done": False,
+        "frames": 0,
+        "speed": float(speed),
+        "paused": False,
+        "java_phase": True,       # True=仍在跑 Java AUTO
+        "handed_off": False,
+    }
+
+    def _resync_clock():
+        sp = max(float(state["speed"]), 1e-6)
+        state["t0"] = time.perf_counter() - m.clock.t / sp
 
     def draw():
         img = _render(w, renderer, cam)
-        photo = ImageTk.PhotoImage(Image.fromarray(img))
+        photo_ref["rgb"] = img
+        cw = max(1, canvas.winfo_width())
+        ch = max(1, canvas.winfo_height())
+        pil, ox, oy = letterbox_image(img, cw, ch)
+        photo = ImageTk.PhotoImage(pil)
         if photo_ref["item"] is None:
-            photo_ref["item"] = canvas.create_image(0, 0, anchor="nw",
+            photo_ref["item"] = canvas.create_image(ox, oy, anchor="nw",
                                                     image=photo)
         else:
             canvas.itemconfig(photo_ref["item"], image=photo)
-        photo_ref["photo"] = photo         # 必须持有引用，否则被回收
+            canvas.coords(photo_ref["item"], ox, oy)
+        photo_ref["photo"] = photo
 
     def _finish():
         a = m.auto_result()
         print(f"sim={m.clock.t:.2f}s  AUTO={a['auto_points']}  "
               f"明细={a['breakdown']}")
+        if m.finished and m.final is not None:
+            sc = m.score.summary()
+            print(f"整场 红{sc['red']['score']} : 蓝{sc['blue']['score']}")
         jm.kill()
         root.destroy()
 
+    def toggle_pause(_e=None):
+        state["paused"] = not state["paused"]
+        btn_pause.config(text="继续" if state["paused"] else "暂停")
+        if not state["paused"]:
+            _resync_clock()
+
+    def set_speed(s, _e=None):
+        state["speed"] = float(s)
+        speed_var.set(float(s))
+        for b in speed_btns:
+            b.config(bg=BTN_ON if abs(b.s - state["speed"]) < 1e-6 else BTN_BG)
+        if not state["paused"]:
+            _resync_clock()
+
+    def on_scale(_v=None):
+        set_speed(float(speed_var.get()))
+
+    def set_cam(name):
+        cam.apply_preset(name)
+        for k, b in cam_btns.items():
+            b.config(bg=BTN_ON if k == cam.mode else BTN_BG)
+
+    btn_pause = tk.Button(bar, text="暂停", command=toggle_pause, width=6,
+                          bg=BTN_BG, fg="#ffffff", relief="flat")
+    btn_pause.pack(side="left", padx=2)
+    speed_btns = []
+    for s, txt in ((0.5, "0.5×"), (1.0, "1×"), (2.0, "2×")):
+        b = tk.Button(bar, text=txt, command=lambda s=s: set_speed(s),
+                      width=5, bg=BTN_ON if abs(s - speed) < 1e-6 else BTN_BG,
+                      fg="#ffffff", relief="flat")
+        b.s = s
+        b.pack(side="left", padx=2)
+        speed_btns.append(b)
+    speed_var = tk.DoubleVar(value=float(speed))
+    tk.Scale(bar, from_=0.25, to=4.0, resolution=0.25, orient="horizontal",
+             length=140, variable=speed_var, command=on_scale,
+             bg=BG, fg=FG, highlightthickness=0,
+             troughcolor=BTN_BG, showvalue=0).pack(side="left", padx=6)
+    cam_btns = {}
+    for name, lab in (("overview", "全景"), ("red", "红"), ("blue", "蓝"),
+                      ("topdown", "俯视"), ("follow_A", "A")):
+        b = tk.Button(bar, text=lab, command=lambda n=name: set_cam(n),
+                      width=4, bg=BTN_ON if name == "overview" else BTN_BG,
+                      fg="#ffffff", relief="flat")
+        b.pack(side="left", padx=1)
+        cam_btns[name] = b
+    tk.Label(bar, text="P 暂停 · 1-5 视角", bg=BG, fg=MUTED,
+             font=("Microsoft YaHei UI", 9)).pack(side="left", padx=6)
+
+    def _step_once():
+        """AUTO：Java 步进；之后：纯 MatchRunner 步进。"""
+        if state["java_phase"] and m.clock.phase == "AUTO":
+            state["prev_seq"] = _step_match(
+                m, jm, bus, state["prev_seq"], steps_per_tick, hold_ticks)
+            return
+        # TELEOP / TRANSITION
+        for _ in range(steps_per_tick):
+            if m.finished:
+                break
+            m.step(ts)
+
     def tick():
-        if state["done"] or m.clock.phase != "AUTO" or m.clock.t >= until:
+        # 结束条件
+        if state["done"] or m.finished or m.clock.t >= until:
             state["done"] = True
             _finish()
             return
-        state["prev_seq"] = _step_match(m, jm, bus, state["prev_seq"],
-                                        steps_per_tick, hold_ticks)
+        # AUTO→整场交接
+        if (mode == "full" and state["java_phase"]
+                and m.clock.phase != "AUTO" and not state["handed_off"]):
+            _handoff_to_ai(m, jm, bus, rng)
+            state["handed_off"] = True
+            state["java_phase"] = False
+            _resync_clock()
+        elif mode != "full" and m.clock.phase != "AUTO":
+            state["done"] = True
+            _finish()
+            return
+
+        sp = max(float(state["speed"]), 1e-6)
+        if state["paused"]:
+            draw()
+            info.set(
+                f"t={m.clock.t:5.2f}s / {until:.0f}s   已暂停   "
+                f"{m.clock.phase}   ×{sp:g}")
+            root.after(33, tick)
+            return
+        wall = time.perf_counter() - state["t0"]
+        target_sim = wall * sp
+        steps = 0
+        max_catchup = 40
+        while (not m.finished and m.clock.t < until
+               and m.clock.t < target_sim and steps < max_catchup):
+            # 中途可能切出 AUTO
+            if (mode == "full" and state["java_phase"]
+                    and m.clock.phase != "AUTO" and not state["handed_off"]):
+                _handoff_to_ai(m, jm, bus, rng)
+                state["handed_off"] = True
+                state["java_phase"] = False
+            if mode != "full" and m.clock.phase != "AUTO":
+                break
+            _step_once()
+            steps += 1
+        if steps == 0 and not m.finished:
+            _step_once()
+            steps = 1
         draw()
         state["frames"] += 1
-        info.set(f"t={m.clock.t:5.2f}s / {until:.0f}s   "
-                 f"{m.clock.phase}   翻转 红{w._tips['red']} 蓝{w._tips['blue']}   "
-                 f"帧 {state['frames']}   （左键拖动旋转 / 滚轮缩放）")
-        # 按 speed 控制播放节奏
-        target = state["t0"] + m.clock.t / max(speed, 1e-6)
-        delay = max(1, int((target - time.perf_counter()) * 1000))
-        root.after(min(delay, 50), tick)
+        lag = target_sim - m.clock.t
+        sc = m.score.summary()
+        info.set(
+            f"t={m.clock.t:5.2f}/{until:.0f}  {m.clock.phase}  "
+            f"红{sc['red']['score']} : 蓝{sc['blue']['score']}  "
+            f"TIP {w._tips['red']}:{w._tips['blue']}  "
+            f"×{sp:g} 追赶{steps}  lag{lag:+.2f}s")
+        if lag > 0.05:
+            delay = 1
+        else:
+            nxt = state["t0"] + m.clock.t / sp
+            delay = max(1, int((nxt - time.perf_counter()) * 1000))
+        root.after(min(delay, 33), tick)
 
-    # 鼠标交互
-    def on_press(e):
-        state["drag"] = (e.x, e.y)
-
-    def on_drag(e):
-        d = state.get("drag")
-        if not d:
-            return
-        cam.azimuth -= (e.x - d[0]) * 0.5
-        cam.elevation = max(-89, min(25, cam.elevation + (e.y - d[1]) * 0.35))
-        state["drag"] = (e.x, e.y)
-
-    def on_wheel(e):
-        cam.dist = max(0.8, min(9.0, cam.dist * (0.9 if e.delta > 0 else 1.1)))
-
-    canvas.bind("<ButtonPress-1>", on_press)
-    canvas.bind("<B1-Motion>", on_drag)
-    canvas.bind("<MouseWheel>", on_wheel)
+    bind_orbit_mouse(canvas, cam)
+    root.bind("<KeyPress-p>", toggle_pause)
+    root.bind("<KeyPress-P>", toggle_pause)
+    for i, name in enumerate(PRESET_ORDER[:5]):
+        root.bind(f"<KeyPress-{i + 1}>",
+                  lambda e, n=name: set_cam(n))
 
     root.after(50, tick)
     root.mainloop()
@@ -225,7 +350,8 @@ def _run_frames(cfg, seed, java_class, bus_dir, classes, frames: int,
                 frame_dt: float, hold_ticks: int):
     from PIL import Image, ImageDraw, ImageFont
 
-    m, jm, bus = _build_match(cfg, seed, java_class, bus_dir, classes, True)
+    m, jm, bus, _rng = _build_match(
+        cfg, seed, java_class, bus_dir, classes, True, mode="auto_only")
     w = m.world
     ts = float(w.model.opt.timestep)
     steps_per_tick = max(1, int(round(0.004 / ts)))
@@ -257,10 +383,15 @@ def main(argv=None) -> int:
     ap.add_argument("--config", required=True)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--speed", type=float, default=1.0,
-                    help="播放倍速（1.0 = 实时，2.0 = 两倍速）")
-    ap.add_argument("--until", type=float, default=30.0)
-    ap.add_argument("--hold-ticks", type=int, default=3,
-                    help="一份电机指令连跑几个控制周期（越大越快）")
+                    help="播放倍速（1.0 = 实时，默认 1.0；窗口内可再调 / 暂停）")
+    ap.add_argument("--mode", choices=["auto-only", "auto_only", "full"],
+                    default="auto-only",
+                    help="auto-only=只看 AUTO 30s；full=整场 158s（TELEOP=内置 AI）")
+    ap.add_argument("--until", type=float, default=None,
+                    help="结束仿真时间（默认：auto-only=30，full=158）")
+    ap.add_argument("--hold-ticks", type=int, default=4,
+                    help="一份电机指令连跑几个控制周期（默认 4；"
+                         "要绝对确定性请用 run_java_auto.py）")
     ap.add_argument("--headless-frames", type=int, default=0,
                     help=">0 时不开窗口，渲染这么多帧拼成图片")
     ap.add_argument("--frame-dt", type=float, default=2.0)
@@ -334,9 +465,14 @@ def main(argv=None) -> int:
             print(f"GIF 写入 {gp.resolve()}")
         return 0
 
+    mode = "full" if args.mode == "full" else "auto_only"
+    until = args.until
+    if until is None:
+        until = 158.0 if mode == "full" else 30.0
     print("打开实时窗口…（关闭窗口即结束）", flush=True)
+    print(f"mode={mode}  until={until:g}s  speed={args.speed:g}×", flush=True)
     res = _run_gui(cfg, args.seed, main_cls, tmp / "bus", classes,
-                   args.speed, args.until, args.hold_ticks)
+                   args.speed, until, args.hold_ticks, mode=mode)
     print(f"结束：sim={res['sim_seconds']}s")
     return 0
 

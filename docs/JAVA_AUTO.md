@@ -273,6 +273,104 @@ javac（UTF-8）→ java biobuzz.JavaLauncher
 
 ---
 
+## 8.5 控制中心 GUI（阶段 3a / J1，已完成）
+
+不必记 CLI。打开控制中心后用左侧 **「Java AUTO（FTC OpMode）」** 卡片：
+
+```bash
+python run_center.py
+```
+
+| 按钮 | 行为 |
+|---|---|
+| 填示例 | 填入 **双车** `DualShoot.java` + `robot_config_AB.yaml` |
+| 校验 | `tools/robot_config.py … --java …`（端口表 + 与源码交叉检查） |
+| 只跑 AUTO | `run_java_auto.py --mode auto-only` → `logs/java_auto_*.json` |
+| 整场 | `run_java_auto.py --mode full`：AUTO=Java，换场后 TELEOP=内置 AI |
+| 实时观看 | `run_java_auto_view.py`（目前只看 AUTO 段；倍速默认 2×） |
+
+环境条会显示 JDK 是否找到。JSON 例程仍用上一张「AUTO 程序（JSON / YAML）」卡片。
+
+---
+
+## 8.6 双车 Java AUTO（J2，已完成）
+
+单车开局预装 **4 花粉**（99.6 g），翻转阈值 **199.2 g = 8 花粉**，
+所以 AUTO 要翻 HIVE **必须两台车都开火**。
+
+### 做法（一份 `.java` + 一份 YAML）
+
+不另开进程：YAML 里同时声明 A、B 的电机名 → 模拟器按 `m_A*` / `m_B*`
+拆成两套 `(vx, wz)` 与发射。程序里用不同名字取硬件即可。
+
+```bash
+python run_java_auto.py examples/java/DualShoot.java \
+    --config examples/java/robot_config_AB.yaml --json logs/dual.json
+```
+
+| 文件 | 作用 |
+|---|---|
+| `examples/java/robot_config_AB.yaml` | `leftFrontA`→`m_A0` … `shooterB`→`m_B_launch0` |
+| `examples/java/DualShoot.java` | A/B 同步走位后双发射 |
+
+**验收**：AUTO ≥26 分（LEAVE 6 + TIP 20）；`tests/test_java_auto_dual.py`
+有分车功率单测 + `@pytest.mark.slow` 端到端。实测 `DualShoot` tip @ ~12 s。
+
+单车示例 `AutoShoot.java` + `robot_config_A.yaml` 仍可用于调试走位；
+开局朝上格常有 ~124 g 底载，单车打空 4 花粉有时也能翻 —— 但双车才是稳妥策略。
+
+### 协议坑（2026-12-05）
+
+Java `SharedBus.ackedSeq()` 必须读 **state 头固定偏移 36**
+（与 Python `STATE_HEADER` 的 `acked_seq` 对齐）。
+曾误写成 `36 + 8*n_motor`，读到编码器位型 → `waitNextTick` 立刻放行 →
+程序在墙钟里瞬间跑完、车几乎不动。回归：`tests/test_java_bus_layout.py`。
+
+---
+
+## 8.7 整场接力（J3，已完成）
+
+```bash
+# 只跑 AUTO 30 s
+python run_java_auto.py examples/java/DualShoot.java \
+    --config examples/java/robot_config_AB.yaml --mode auto-only
+
+# AUTO(Java) → 换场 8 s 清功率 → TELEOP(内置 AI) 共 158 s
+python run_java_auto.py examples/java/DualShoot.java \
+    --config examples/java/robot_config_AB.yaml --mode full \
+    --json logs/java_full.json
+```
+
+| 阶段 | 谁开车 |
+|---|---|
+| AUTO 0–30 s | 用户 Java（对手联盟始终是内置 AI） |
+| TRANSITION 8 s | 无人；驱动力清零 |
+| TELEOP 120 s | 双方都是内置 `ScriptedPolicy` |
+
+报告顶层含 `auto`（与 auto-only 同字段）+ `match`（总分 / RP / teleop_points）。
+同 seed 下 `full.auto.*` 必须与 `auto-only.auto.*` 一致
+（`tests/test_java_auto_full.py`）。
+
+**实现要点**：AUTO 结束后关掉 Java 的 `_apply_mecanum` 覆盖，
+再把用户联盟策略从 `_Null` 换成 `ScriptedPolicy`；
+否则 AI 的轮速会被清成 0。
+
+---
+
+## 8.8 准度 / 互扰 / 观感速度（2026-12-05）
+
+| 问题 | 修法 |
+|---|---|
+| 投球不准 | Java 开火加**站位 + 朝向门禁**；`AutoShoot` 改走真站位 s0≈(-0.62,+1.27) 并对准格口 |
+| 双车互撞 | `DualShoot` **分走廊**：B 先南撤东进让路，A 走 AutoShoot 西站位；seed0 ≈ **26 分** |
+| 实时窗偏快 | 默认改为 **1×**；窗口内 **暂停 / 0.5×1×2× / 滑条**；控制中心可设初始倍速 |
+| 整场观赛 | `--mode full`（控制中心选「整场」）：AUTO 后继续 TELEOP，共用相机预设 |
+
+确定性计分仍用 `run_java_auto.py`（`hold_ticks=1`）。实时窗追求观感，勿与 headless 逐 tick 对比轨迹。
+窗口快捷键：**P** 暂停/继续；**1–5** 视角。详见 [`docs/VIEWER.md`](VIEWER.md)。
+
+---
+
 ## 9. 阶段 2：跑满 30 秒并出分（已完成）
 
 ### 9.1 用法与输出

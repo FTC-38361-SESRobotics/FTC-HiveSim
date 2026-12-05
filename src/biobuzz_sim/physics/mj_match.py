@@ -136,7 +136,9 @@ class MjMatch:
         #   8 POLLEN（8×24.9 g=199.2 g）刚好触发；4 NECTAR（165 g）不够，5 NECTAR（207 g）触发。
         self.tip_mass_kg = float(self.cfg.hive.tip_mass_kg)
         self.tip_threshold = 8          # 仅供参考/显示（8 个 pollen 的等效载荷）
-        self.tipping_duration = 4.0     # s（整体节奏；保留 cubic 加速曲线）
+        # 手册未规定翻转动画时长（只规定双稳态 + damper 接触才算 TIP）。
+        # 4.0s 观感偏慢、1.5s 偏快；取 2.5s 作观赛折中（cubic 加速曲线保留）。
+        self.tipping_duration = 2.5
         self._tips: Dict[str, int] = {"red": 0, "blue": 0}
         self._pending: List[Tuple[int, float]] = []
         self._preload_idx: Dict[str, List[int]] = {}
@@ -1231,7 +1233,7 @@ class MjMatch:
             if t >= 1.0:
                 st["state"] = "idle"
                 st["rest"] = st["end"]
-                st["cooldown"] = 1.0        # 翻完停 1 s 再允许下一次触发
+                st["cooldown"] = 0.5        # 翻完短停再允许下一次触发
                 # 一次翻转完成 = 一次 TIP。计分只能在这里 +1：
                 # 之前用「关节累计转角 // π」，但一次翻转只有 60°(π/3)，
                 # 永远够不到 π，导致 tips 恒为 0、score() 恒为 0 分。

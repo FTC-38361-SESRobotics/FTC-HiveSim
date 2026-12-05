@@ -1,0 +1,54 @@
+# 红队 A+B 双车端口配置（一份 YAML 管两台车）
+# 左边是 Driver Station 名字，右边是模拟器端口。
+name: "TeamCode 双车配置（红 A+B）"
+
+motors:
+  leftFrontA:
+    sim: m_A0
+    kind: drive
+    inverted: false
+  rightFrontA:
+    sim: m_A1
+    kind: drive
+    inverted: true
+  leftBackA:
+    sim: m_A2
+    kind: drive
+    inverted: false
+  rightBackA:
+    sim: m_A3
+    kind: drive
+    inverted: true
+  shooterA:
+    sim: m_A_launch0
+    kind: launch
+
+  leftFrontB:
+    sim: m_B0
+    kind: drive
+    inverted: false
+  rightFrontB:
+    sim: m_B1
+    kind: drive
+    inverted: true
+  leftBackB:
+    sim: m_B2
+    kind: drive
+    inverted: false
+  rightBackB:
+    sim: m_B3
+    kind: drive
+    inverted: true
+  shooterB:
+    sim: m_B_launch0
+    kind: launch
+
+servos: {}
+
+sensors:
+  imuA:
+    sim: imu_A
+    kind: imu
+  imuB:
+    sim: imu_B
+    kind: imu

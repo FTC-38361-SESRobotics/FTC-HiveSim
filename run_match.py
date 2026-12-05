@@ -26,11 +26,13 @@ def main(argv=None) -> int:
     ap.add_argument("--opponent", default="scripted_v020",
                     help="对手策略：scripted_v020 / counter_blocker / "
                          "counter_poacher / counter_mix / counter_utility")
+    ap.add_argument("--speed", type=float, default=1.0,
+                    help="初始播放倍速（窗口内可再调 / 暂停）")
     args = ap.parse_args(argv)
     return run_match_gui(
         seed=args.seed, auto_path=args.auto,
         auto_mode="auto_only" if args.mode == "auto-only" else "full",
-        opponent=args.opponent)
+        opponent=args.opponent, speed=args.speed)
 
 
 if __name__ == "__main__":

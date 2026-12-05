@@ -15,10 +15,10 @@ if errorlevel 1 (
     exit /b 1
 )
 
-REM Defaults: the AutoShoot example, red team config, 2x speed.
-set JAVA=examples\java\AutoShoot.java
-set CFG=examples\java\robot_config_A.yaml
-set SPEED=2
+REM Defaults: DualShoot + AB config, 1x (pause/speed in the window).
+set JAVA=examples\java\DualShoot.java
+set CFG=examples\java\robot_config_AB.yaml
+set SPEED=1
 if not "%~1"=="" set JAVA=%1
 if not "%~2"=="" set CFG=%2
 
@@ -26,11 +26,11 @@ echo ============================================================
 echo   BIOBUZZ - live Java AUTO visualization
 echo   program: %JAVA%
 echo   config : %CFG%
-echo   speed  : %SPEED%x   (close the viewer window to stop)
+echo   speed  : %SPEED%x  (P=pause, buttons/slider in window)
 echo ============================================================
 echo.
 
-%PY% run_java_auto_view.py "%JAVA%" --config "%CFG%" --speed %SPEED%
+%PY% run_java_auto_view.py "%JAVA%" --config "%CFG%" --speed %SPEED% --hold-ticks 4
 if errorlevel 1 (
     echo.
     echo [FAILED] see the message above.

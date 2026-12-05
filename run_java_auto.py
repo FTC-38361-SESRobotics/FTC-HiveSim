@@ -89,9 +89,17 @@ def main(argv=None) -> int:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--json", default=None, help="结果写入这个文件")
     ap.add_argument("--keep", action="store_true", help="保留临时目录")
-    ap.add_argument("--wall-budget", type=float, default=180.0,
-                    help="墙钟安全阀（秒）：程序死循环时强杀")
+    ap.add_argument("--mode", choices=("auto-only", "auto_only", "full"),
+                    default="auto-only",
+                    help="auto-only=只跑 AUTO 30s；full=AUTO(Java)+TELEOP(AI)")
+    ap.add_argument("--wall-budget", type=float, default=None,
+                    help="墙钟安全阀（秒）；默认 auto-only=180，full=420")
     args = ap.parse_args(argv)
+
+    mode = "full" if args.mode == "full" else "auto_only"
+    wall = args.wall_budget
+    if wall is None:
+        wall = 420.0 if mode == "full" else 180.0
 
     from biobuzz_sim.jarobot import port_config_check
 
@@ -122,10 +130,10 @@ def main(argv=None) -> int:
         print(f"✅ 编译通过：{java_path.name}")
 
         main_cls = _guess_class(java_path)
-        print(f"   主类：{main_cls}")
+        print(f"   主类：{main_cls}  mode={mode}")
 
         result = _run_match(cfg, args.seed, tmp, classes, main_cls,
-                            java_path, args.wall_budget)
+                            java_path, wall, mode=mode)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         if args.json:
             Path(args.json).write_text(
@@ -148,40 +156,48 @@ def _guess_class(java: Path) -> str:
 
 
 def _run_match(cfg, seed, tmp, classes, main_cls, main_java=None,
-               wall_budget=180.0) -> dict:
-    """主循环：MuJoCo 步进 ↔ Java 步进。"""
+               wall_budget=180.0, mode: str = "auto_only") -> dict:
+    """主循环：MuJoCo 步进 ↔ Java 步进；full 模式再跑 TELEOP AI。"""
     from biobuzz_sim.javaauto.runner import JavaMatch
 
     match = JavaMatch(cfg, seed, main_cls, tmp / "bus", classes)
-    info = match.run(wall_budget=wall_budget)
+    info = match.run(wall_budget=wall_budget, mode=mode)
     proc = match.proc
     out = getattr(match, "java_stdout", "") or ""
     err = getattr(match, "java_stderr", "") or ""
-    # 判定「成功」看程序自己有没有报错，而不是子进程还没被回收时的 returncode
-    ok = "[OK]" in (out or "") and "[ERROR]" not in (err or "")
+    # 成功：优先看程序打印的 [OK]；若 JVM 被收尾时已退出但分已算对，也算成功
+    auto = info.get("auto") if isinstance(info.get("auto"), dict) else {}
+    ok = ("[OK]" in (out or "") and "[ERROR]" not in (err or ""))
+    if not ok and not info.get("timed_out") and auto.get("ok") and not err:
+        # AUTO 分算出来且无 Java 异常输出 —— 常见于收尾竞态已修但仍兜底
+        ok = True
+    if info.get("timed_out"):
+        ok = False
     trace = info.get("trace") or []
     # 用**轨迹上的最大位移**而不是首尾差：程序可能在两次采样之间就跑完
     # 并撞墙停下，首尾差会低估（2026-12-05 踩到）。
     moved = 0.0
     if len(trace) >= 2:
         import math as _m
-        x0, y0 = trace[0]["x"], trace[0]["y"]
-        moved = max(_m.hypot(t["x"] - x0, t["y"] - y0) for t in trace)
-    # 与 run_auto.py 同格式：顶层 {auto, match}；auto 里字段完全一致，
-    # 只是把「程序」换成上传的 Java 文件。
+        xs = [(t["x"], t["y"]) for t in trace if "x" in t]
+        if xs:
+            x0, y0 = xs[0]
+            moved = max(_m.hypot(x - x0, y - y0) for x, y in xs)
     auto = info.get("auto")
     if isinstance(auto, dict):
         auto = dict(auto)
         auto["file"] = str(Path(main_java).resolve())
         auto["program"] = Path(main_java).stem
-        auto["mode"] = "auto_only"
+        auto["mode"] = mode
         auto["language"] = "java"
         auto["source_class"] = main_cls
         auto["timed_out"] = info.get("timed_out", False)
     return {"ok": ok, "ticks": info.get("ticks", 0),
             "moved_m": round(moved, 4),
             "sim_seconds": info.get("sim_seconds", 0.0),
+            "mode": mode,
             "auto": auto,
+            "match": info.get("match"),
             "trace": trace[-12:],
             "returncode": None if proc is None else proc.returncode,
             "stdout": (out or "")[-2000:],

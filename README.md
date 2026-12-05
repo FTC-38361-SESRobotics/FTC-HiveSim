@@ -1,13 +1,18 @@
 # BIOBUZZ HIVE Sim
 
-FTC 2025-26 赛季 «BIOBUZZ» 的 HIVE 仿真程序。
+FTC 2025-26 赛季 «BIOBUZZ» 的 HIVE 仿真程序（非官方）。
 
-**作者**：FTC 38361
+**作者**：FTC 38361 SESRobotics
+
+仓库：[FTC-HiveSim](https://github.com/FTC-38361-SESRobotics/FTC-HiveSim)
+
+> Java AUTO / 双车 / 整场接力：控制中心 `python run_center.py`，或看 [`docs/JAVA_AUTO.md`](docs/JAVA_AUTO.md)。  
+> 观赛窗（HUD / 相机 / letterbox）：[`docs/VIEWER.md`](docs/VIEWER.md)。
 
 ## 这是什么
 
 一个能玩的 HIVE 模拟器：往朝上的格子里投花粉和花蜜，攒够载荷 HIVE 就会翻过去；
-还有一个 4 台机器人、按 TU09 规则计分的 AI 比赛模式。
+还有一个 4 台机器人、按 TU09 规则计分的 AI 比赛模式；以及用户 FTC Java OpMode 导入与整场接力。
 
 ![BIOBUZZ HIVE Sim 运行截图](docs/images/screenshot.png)
 
@@ -108,6 +113,16 @@ python run_auto.py examples/auto/red_2bot.json --seed 7 --full     # 整场
 - 详细规格、实测出来的坑和报告字段：见 [docs/AUTO_PROGRAMS.md](docs/AUTO_PROGRAMS.md)。
 
 ## 历史版本
+
+### v0.7.0
+- **观赛窗**：共享相机预设、HUD 事件文案、960×640 letterbox（拖窗不拉伸 / 不重建 Renderer）
+- **Java AUTO**：双车 `DualShoot`、整场接力、投篮路径门控；控制中心入口对齐
+- **HIVE 翻转**：观赛时长 2.5 s（冷却 0.5 s）
+- 文档：`docs/VIEWER.md` / `docs/JAVA_AUTO.md` 更新
+
+### v0.6.0
+- 可视化修复：蓝 HIVE 轴偏、半透明、Renderer+Tkinter 渲染路径
+- Java AUTO 阶段 0–2：共享内存、差速、传感器、出分
 
 ### v0.3.0
 - **修复**：蓝方 HIVE 按 CAD 核实改为 180° 旋转（旧版是平移复制，红方多 6–9 分）
