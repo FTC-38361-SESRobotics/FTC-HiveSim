@@ -60,6 +60,19 @@ public final class SharedBus {
         return state.getInt(32);
     }
 
+    /** 物理步长（毫秒）。由启动器按模拟器真实 timestep 设置。 */
+    private double stepMs = 4.0;
+
+    public void setStepMs(double ms) {
+        if (ms > 0) {
+            this.stepMs = ms;
+        }
+    }
+
+    public double stepMs() {
+        return stepMs;
+    }
+
     /** 模拟器已经消费到的 cmd seq（-1 = 还没消费过任何一条）。 */
     public int ackedSeq() {
         state.order(ByteOrder.LITTLE_ENDIAN);

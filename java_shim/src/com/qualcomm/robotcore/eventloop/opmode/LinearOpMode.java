@@ -26,6 +26,7 @@ public abstract class LinearOpMode {
     private int motorCount;
     private int servoCount;
     private boolean stopped = false;
+    private int sleepSeq = 0;
 
     public abstract void runOpMode();
 
@@ -50,9 +51,20 @@ public abstract class LinearOpMode {
         if (bus == null) {
             return;                       // 未经模拟器启动（纯编译检查时）
         }
-        double target = bus.simTime() + ms / 1000.0;
+        // 用**整数步数**而不是浮点时间比较：
+        // simTime 每步累加 0.004，浮点误差会让 sleep(650) 有时走 163 步、
+        // 有时走 164 步 —— 同一程序在不同机器负载下跑出不同轨迹
+        // （2026-12-05 实测：moved 在 1.445 / 1.4595 之间抖）。
+        // 控制周期固定 4 ms，所以步数 = ceil(ms / 4)。
+        double stepMs = Math.max(0.001, bus.stepMs());
+        int steps = (int) Math.ceil(ms / stepMs - 1e-9);
+        if (System.getenv("FTC_STEP_DEBUG") != null) {
+            sleepSeq++;
+            System.err.println("[SLEEP#" + sleepSeq + "] ms=" + ms
+                + " steps=" + steps + " t0=" + bus.simTime());
+        }
         try {
-            while (bus.simTime() < target && isSimActive()) {
+            for (int i = 0; i < steps && isSimActive(); i++) {
                 stepOnce();
             }
         } catch (InterruptedException e) {
@@ -88,13 +100,12 @@ public abstract class LinearOpMode {
     /** 等待开赛（模拟器里 = 一直跑到 AUTO 开始）。 */
     public void waitForStart() {
         if (bus == null) return;
-        try {
-            while (bus.elapsed() <= 0.0) {
-                stepOnce();
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
+        // **waitForStart 不做任何步进**。模拟器从 t=0 就开始跑 AUTO，
+        // Java 子进程启动有早晚；只要这里步进，启动慢的那次就会多走
+        // 一两步，之后所有 seq 与模拟时间整体错位 ——
+        // 同一程序跑出不同轨迹（2026-12-05 实测：t0 分别 11.0292 / 11.0250，
+        // 差整整一个物理步，最终位置在 -1.43~-1.25 之间漂）。
+        // 真实 FTC 里 waitForStart 也只是等，不产生硬件指令，语义一致。
         markStart();
     }
 

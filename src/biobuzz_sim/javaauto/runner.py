@@ -81,6 +81,7 @@ class JavaMatch:
         self._last_motors = []
         self._last_servos = []
         self._acked_seq = -1
+        self._cmd_log = []
         self.java_stdout = ""
         self.java_stderr = ""
 
@@ -127,6 +128,10 @@ class JavaMatch:
 
     # ------------------------------------------------------------ 子进程
     def start_java(self) -> None:
+        # 真实物理步长（240 Hz = 4.1667 ms）
+        w0 = getattr(self, '_world_ref', None)
+        self._step_ms = (float(w0.model.opt.timestep) * 1000.0
+                         if w0 is not None else 4.0)
         from biobuzz_sim.javaauto.env import find_jdk
         jdk = find_jdk()
         java = jdk / "bin" / "java.exe"
@@ -144,6 +149,9 @@ class JavaMatch:
             "motor_index": {sim: i for i, sim in enumerate(self.motor_sim)},
             "servo_index": {sim: i for i, sim in enumerate(self.servo_sim)},
             "sensor_index": {sim: i for i, sim in enumerate(self.sensor_sim)},
+            # 真实物理步长（240 Hz = 4.1667 ms）。Java 的 sleep() 必须用它
+            # 算步数，硬编码 4.0 会和模拟器逐渐错开（2026-12-05 实测）。
+            "step_ms": float(self._step_ms),
             "n_motor": len(self.motor_sim),
             "n_servo": len(self.servo_sim),
             "n_sensor": len(self.sensor_sim),
@@ -160,7 +168,8 @@ class JavaMatch:
 
     # ------------------------------------------------------------ 主循环
     def run(self, max_seconds: float = AUTO_SECONDS,
-            wall_budget: float = 180.0) -> dict:
+            wall_budget: float = 180.0,
+            hold_ticks: int = 1) -> dict:
         from biobuzz_sim.match.runner import MatchRunner
 
         bus = SharedBus(self.bus_dir)
@@ -202,6 +211,7 @@ class JavaMatch:
         # sleep() 的 while 条件立刻失败，车只动一下就停
         # （2026-12-04 实测：轨迹前 0.3 s 冲出去然后定格）。
         self._write_state(bus, m.world, m)
+        self._world_ref = m.world
         self.start_java()
         prev_seq = -1
         t_start = time.perf_counter()
@@ -213,20 +223,32 @@ class JavaMatch:
 
             while m.clock.t < max_seconds and m.clock.phase == "AUTO":
                 if not self.java_done:
-                    cmd = self._wait_cmd(bus, prev_seq)
+                    # 严格握手：必须拿到**新的一条** cmd 才步进。
+                    # 绝对不能在没有新指令时自行推进 —— 那会让 Java 与
+                    # Python 的步数失去一一对应，同一程序跑出不同轨迹
+                    # （2026-12-05 实测：最终位置在 -1.43~-1.25 之间漂）。
+                    cmd = self._wait_cmd(bus, prev_seq, timeout=30.0)
                     if cmd is None:
-                        # 程序结束/崩溃 —— 之后的 30 s 里功率保持 0
+                        # 程序结束/崩溃/超时 —— 之后的 30 s 里功率保持 0
                         self.java_done = True
                         self._vx = self._wz = 0.0
                     else:
                         prev_seq = cmd["seq"]
                         self._acked_seq = cmd["seq"]
+                        if __import__("os").environ.get("FTC_TRACE_CMDS"):
+                            self._cmd_log.append(
+                                (self.tick, cmd["seq"],
+                                 tuple(round(v, 4) for v in cmd["motors"])))
                         if cmd["finished"]:
                             self.java_done = True
                         self._apply_cmd(w, cmd)
-                for _ in range(steps_per_tick):
+                # 一份电机指令连跑 hold_ticks 个控制周期。
+                # 默认 1 = 逐拍同步（**确定性优先**）。
+                # 设 >1 会快很多（5 → 95 s 降到 31 s），但机器负载高时
+                # 时序抖动会让同一程序跑出不同结果 —— 只适合「只是想看」的场合。
+                for _ in range(steps_per_tick * hold_ticks):
                     m.step(ts)
-                ticks += 1
+                ticks += hold_ticks
                 self._record_trace(w)
                 self._write_state(bus, w, m)
                 if time.perf_counter() - t_start > wall_budget:
@@ -256,6 +278,10 @@ class JavaMatch:
             auto = m_holder[0].auto_result() if m_holder[0] else None
         except Exception as exc:                 # noqa: BLE001
             auto = {"ok": False, "error": str(exc)}
+        if __import__("os").environ.get("FTC_TRACE_CMDS"):
+            import json as _j, pathlib as _p
+            _p.Path("logs/_cmds.json").write_text(
+                _j.dumps(self._cmd_log), encoding="utf-8")
         return {"ticks": ticks, "trace": self.trace, "auto": auto,
                 "timed_out": self.timed_out,
                 "sim_seconds": round(float(m_holder[0].clock.t), 3)

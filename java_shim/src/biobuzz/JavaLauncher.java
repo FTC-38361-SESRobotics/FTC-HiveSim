@@ -51,6 +51,10 @@ public final class JavaLauncher {
         int nServo = (int) num(ports.get("n_servo"));
 
         SharedBus bus = new SharedBus(busDir);
+        Object stepMsObj = ports.get("step_ms");
+        if (stepMsObj instanceof Number) {
+            bus.setStepMs(((Number) stepMsObj).doubleValue());
+        }
 
         Class<?> cls = Class.forName(mainClass);
         Constructor<?> ctor = cls.getDeclaredConstructor();

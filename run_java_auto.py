@@ -160,11 +160,13 @@ def _run_match(cfg, seed, tmp, classes, main_cls, main_java=None,
     # 判定「成功」看程序自己有没有报错，而不是子进程还没被回收时的 returncode
     ok = "[OK]" in (out or "") and "[ERROR]" not in (err or "")
     trace = info.get("trace") or []
+    # 用**轨迹上的最大位移**而不是首尾差：程序可能在两次采样之间就跑完
+    # 并撞墙停下，首尾差会低估（2026-12-05 踩到）。
     moved = 0.0
     if len(trace) >= 2:
         import math as _m
-        moved = _m.hypot(trace[-1]["x"] - trace[0]["x"],
-                         trace[-1]["y"] - trace[0]["y"])
+        x0, y0 = trace[0]["x"], trace[0]["y"]
+        moved = max(_m.hypot(t["x"] - x0, t["y"] - y0) for t in trace)
     # 与 run_auto.py 同格式：顶层 {auto, match}；auto 里字段完全一致，
     # 只是把「程序」换成上传的 Java 文件。
     auto = info.get("auto")
