@@ -38,16 +38,29 @@ def _mesh_block(name: str, file: Path, color, scale: Tuple[float, float, float] 
 
 
 def _material_block(name: str, color, hive: bool = False) -> str:
+    """生成 MuJoCo material 定义。
+
+    `hive=True` 只对**透明的框**生效（见下）。其余 HIVE 部件必须是实心的，
+    否则轴承、杆子、螺栓会一起变半透明、三角面糊成一片。
+    """
     r, g, b, a = color
-    # HIVE 用半透明磨砂：从外部看见磨砂塑料，从内部能看到对侧壁面
     if hive:
-        # 2026-12-05 修：原来 a=0.12，太依赖"多层三角面叠加"来显形 ——
-        # 从侧面看只有一两层，外壳几乎完全消失（用户截图：某些角度 100% 透明）。
-        # 提到 0.28：单层就有明确轮廓，叠两三层是磨砂质感，不会再"消失"。
-        # 同时保留低镜面，维持哑光塑料观感。
-        a = 0.28
-        specular = "0.05" # 低镜面，哑光/磨砂
-        shininess = "0.10"
+        # CAD 里 HIVE 有三个颜色组，用途不同：
+        #   · 灰 0.902（~20k 三角面）—— 就是那 4 个**外壳框**，要半透明；
+        #   · 红/蓝主体（~443k 三角面）—— 轴承、转轴、螺栓等精细结构，**必须实心**；
+        #   · 白（568 三角面）—— 小垫片，实心。
+        # 2026-12-05 修：原来整个 hive 一律 a=0.12，导致轴承等部件
+        # 一起变透明、三角面显示异常（用户反馈）。
+        is_frame = abs(r - 0.902) < 1e-3 and abs(g - 0.902) < 1e-3 \
+            and abs(b - 0.902) < 1e-3
+        if is_frame:
+            a = 0.12          # 与 biobuzz_model（sandbox）完全一致
+            specular = "0.05"  # 低镜面，哑光/磨砂
+            shininess = "0.10"
+        else:
+            a = 1.0            # 实心：轴承/杆子/螺栓
+            specular = "0.15"
+            shininess = "0.25"
     else:
         specular = "0.15"
         shininess = "0.25"
@@ -122,18 +135,21 @@ def build_hive_assets() -> Tuple[str, str, str]:
         mat_name = seen_mat[key]
         mname = f"mesh_hive_{i}"
         mesh_lines.append(_mesh_block(mname, obj, color))
-        # 蓝色 HIVE 的 CAD 网格与红色**不是同一个朝向**：比红色绕 x 多转 -60°，
-        # 且整体沿 y 偏 +76 mm（射线实测：蓝背壁 -0.201/+0.278，红 -0.278/+0.202）。
-        # 不修正的话蓝色格子的碰撞盒与视觉格壁错位 ~10 cm → 球"穿模"。
-        # 这里绕 x +60° 转回同一朝向，再沿 y 平移 -76 mm 对齐。
+        # 蓝色 HIVE 的机身已经绕 z 转了 π（CAD 实测：两侧是 180° 旋转对称），
+        # 网格必须反向补偿朝向，否则视觉会跟着转 180°。
+        # Rz(π)·Rx(60°) 的四元数 = (w,x,y,z) = (0, 0, 0.5, 0.8660254)。
+        #
+        # 2026-12-05 修：这里原来还有一个 pos="0 0.076 0" 的平移补偿，
+        # 那是**修正蓝方机身尚未旋转时代**的历史遗留。机身转 π 之后，
+        # 该补偿把视觉网格整体推偏（实测 Δy=-6.5cm、Δz=+3.8cm），
+        # 导致「蓝色 HIVE 的旋转轴不在杆子上」。
+        # 用迭代求解验证：去掉平移后，蓝色 bbox 与红色的 180° 镜像
+        # 误差 < 0.1 mm —— 也就是说**根本不需要任何平移**。
         if comp == "red_hive":
             rot, off = '', ''
         else:
-            # 蓝色 HIVE 的机身已经绕 z 转了 π（CAD 实测：两侧是 180° 旋转对称），
-            # 网格必须反向补偿，否则视觉会跟着转 180°。
-            # Rz(π)·Rx(60°) 的四元数 = (w,x,y,z) = (0, 0, 0.5, 0.8660254)，位置 y 取反。
             rot = ' quat="0 0 0.5 0.8660254"'
-            off = ' pos="0 0.076 0"'
+            off = ''
         by_comp[comp].append(
             f'      <geom type="mesh" mesh="{mname}" material="{mat_name}"{rot}{off} '
             'contype="0" conaffinity="0" group="1" castshadow="false"/>'
