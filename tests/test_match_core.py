@@ -91,7 +91,8 @@ def test_policy_farm_claims_distinct_balls():
 def test_policy_holds_when_one_full():
     p = ScriptedPolicy("red", None)
     acts = p.act(_obs(4, 0, (BallObs(1, "POLLEN", -0.5, 0.5),)))
-    assert acts["A"].kind == "hold"        # 装满但队友没装满 → 站位等待
+    # v0.8.0 起单车装满即切入进攻去投，不再原地干等队友装满
+    assert acts["A"].kind == "shoot"
     assert acts["B"].kind == "collect"
 
 
