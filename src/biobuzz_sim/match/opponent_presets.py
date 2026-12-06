@@ -20,7 +20,10 @@
 """
 from __future__ import annotations
 
-from typing import Dict, Optional, Tuple
+from typing import TYPE_CHECKING, Dict, Optional, Tuple
+
+if TYPE_CHECKING:
+    from .params import PolicyParams
 
 # 名字 → (说明, BehaviorParams 的字段)
 # 只列**已经实现并有测试**的字段，不发明新概念。

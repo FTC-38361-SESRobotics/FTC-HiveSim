@@ -8,12 +8,15 @@
 from __future__ import annotations
 
 import math
-from typing import Dict, Optional, Protocol
+from typing import TYPE_CHECKING, Dict, Optional, Protocol
 
 from . import rules
 from .actions import Action
 from .observation import BallObs, Observation, RobotObs
 from .params import PolicyParams
+
+if TYPE_CHECKING:
+    from .behavior import BehaviorParams
 
 
 class Policy(Protocol):
@@ -42,7 +45,8 @@ class ScriptedPolicy:
 
     # ------------------------------------------------ 主决策
     def act(self, obs: Observation) -> Dict[str, Action]:
-        dt = max(0.0, obs.time - self.last_t)
+        # 限制单步 dt 上限，防止换场 8 s 后首个 TELEOP tick 一次性把 8 s 灌进 farm_t
+        dt = min(1.0, max(0.0, obs.time - self.last_t))
         self.last_t = obs.time
         my = [obs.robots[k] for k in self.my_keys if k in obs.robots]
         if not my:
@@ -187,8 +191,8 @@ class ScriptedPolicy:
             if owner is not None and owner != robot.key:
                 continue
             d = (b.x - robot.x) ** 2 + (b.y - robot.y) ** 2
-            # 航道偏好：A/C 偏爱 +y 球，B/D 偏爱 −y，减少两车抢同一堆
-            lane = 1.0 if robot.key in ("A", "C") else -1.0
+            # 180° 旋转对称航道偏好：红 A/蓝 D 偏爱 +y，红 B/蓝 C 偏爱 −y
+            lane = 1.0 if robot.key in ("A", "D") else -1.0
             lane_pen = max(0.0, -lane * b.y) * 0.55
             if pick == "enemy_first":
                 de = min((math.hypot(b.x - ex, b.y - ey) for ex, ey in enemy_xy),
@@ -255,6 +259,9 @@ class ManualPolicy:
         if self.drive_key not in self.keys:
             self.keys = (self.drive_key,)
         self.intents: Dict[str, Action] = {k: Action() for k in self.keys}
+        self._axes: Dict[str, tuple[float, float, float]] = {
+            k: (0.0, 0.0, 0.0) for k in self.keys
+        }
         self.vx = 0.0
         self.vy = 0.0
         self.wz = 0.0
@@ -267,24 +274,30 @@ class ManualPolicy:
                  key: Optional[str] = None) -> None:
         """机体系摇杆：vx 前进、vy 左移、wz 逆时针。"""
         k = key or self.drive_key
-        self.vx = float(max(-self.MAX_VX, min(self.MAX_VX, vx)))
-        self.vy = float(max(-self.MAX_VY, min(self.MAX_VY, vy)))
-        self.wz = float(max(-self.MAX_WZ, min(self.MAX_WZ, wz)))
-        if k in self.intents and abs(self.vx) + abs(self.vy) + abs(self.wz) > 1e-6:
-            cur = self.intents[k]
-            if cur.kind not in ("idle", "drive"):
-                self.intents[k] = Action("drive", vx=self.vx, vy=self.vy,
-                                         wz=self.wz)
+        cx = float(max(-self.MAX_VX, min(self.MAX_VX, vx)))
+        cy = float(max(-self.MAX_VY, min(self.MAX_VY, vy)))
+        cw = float(max(-self.MAX_WZ, min(self.MAX_WZ, wz)))
+        if k == self.drive_key:
+            self.vx, self.vy, self.wz = cx, cy, cw
+        if k in self._axes:
+            self._axes[k] = (cx, cy, cw)
+            self.intents[k] = Action("drive", vx=cx, vy=cy, wz=cw)
 
     def act(self, obs: Observation) -> Dict[str, Action]:
         # 100% 人手：永远输出 drive，不保留 collect/shoot 自动驾驶意图
         out: Dict[str, Action] = {}
         for k in self.keys:
             if k == self.drive_key:
-                out[k] = Action("drive", vx=self.vx, vy=self.vy, wz=self.wz)
+                ax = (self.vx, self.vy, self.wz)
+                out[k] = Action("drive", vx=ax[0], vy=ax[1], wz=ax[2])
                 self.intents[k] = out[k]
             else:
-                out[k] = self.intents.get(k) or Action()
+                ax = self._axes.get(k, (0.0, 0.0, 0.0))
+                if abs(ax[0]) + abs(ax[1]) + abs(ax[2]) > 1e-6:
+                    out[k] = Action("drive", vx=ax[0], vy=ax[1], wz=ax[2])
+                    self.intents[k] = out[k]
+                else:
+                    out[k] = self.intents.get(k) or Action()
         return out
 
 

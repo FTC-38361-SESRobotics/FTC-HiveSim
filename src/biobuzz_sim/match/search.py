@@ -72,12 +72,19 @@ WEIGHTS = {"score": 1.0, "rp": 0.0, "fouls": 1.0, "stuck": 0.1}
 
 
 # ---------------------------------------------------------------- 采样
-def _quantise(name: str, value: float) -> float:
-    lo, hi, _step, is_int = SEARCH_SPACE[name]
+def _quantise(name: str, value: float,
+              space: Optional[Dict[str, tuple]] = None) -> float:
+    spec = (space or SEARCH_SPACE)[name]
+    lo, hi, step, is_int = spec
     value = min(max(value, lo), hi)
     if is_int:
-        return float(int(round(value)))
-    return round(value * 2) / 2.0        # 0.5 网格，避免出现 23.37 这种值
+        q = float(int(round(value)))
+    elif step < 0.5:
+        # 步长 < 0.5（如 flower_reach_m 步长 0.10）不能按 0.5 量化，否则爬山邻居全被吸回原点
+        q = round(round(value / step) * step, 6)
+    else:
+        q = round(value * 2) / 2.0        # 0.5 网格，避免出现 23.37 这种值
+    return min(max(q, lo), hi)
 
 
 def sample_params(rng: np.random.Generator,
@@ -86,7 +93,7 @@ def sample_params(rng: np.random.Generator,
     space = space or SEARCH_SPACE
     out = {}
     for name, (lo, hi, _step, _is_int) in space.items():
-        out[name] = _quantise(name, float(rng.uniform(lo, hi)))
+        out[name] = _quantise(name, float(rng.uniform(lo, hi)), space)
     return out
 
 
@@ -101,7 +108,7 @@ def neighbours(params: dict,
         lo, hi, step, _is_int = space[name]
         base = float(params.get(name, lo))
         for delta in (step, -step):
-            value = _quantise(name, base + delta)
+            value = _quantise(name, base + delta, space)
             if not (lo <= value <= hi):
                 continue
             cand = dict(params)
@@ -200,7 +207,9 @@ def search(candidates: int = 4, seeds: int = 16, jobs: int = 8,
         f"卡死 {base_summary['stuck_per_match']:.1f}")
 
     history: List[dict] = []
-    tried = {_key(PolicyParams().as_dict())}
+    base_full = PolicyParams().as_dict()
+    base_sub = {k: base_full[k] for k in SEARCH_SPACE if k in base_full}
+    tried = {_key(base_full), _key(base_sub)}
     spent = {"n": 0}
 
     def attempt(params: dict, phase: str) -> Optional[dict]:
@@ -245,8 +254,8 @@ def search(candidates: int = 4, seeds: int = 16, jobs: int = 8,
                 if spent["n"] >= budget:
                     break
                 if valid(cand):
-                    attempt(cand, f"hill{rnd + 1}")
-                    break                     # 每个个体只试 1 个邻居
+                    if attempt(cand, f"hill{rnd + 1}") is not None:
+                        break                 # 每个个体只真正评估 1 个新邻居
 
     final = ranked()
     return {

@@ -54,10 +54,10 @@ class MatchRunner:
                 "red": ScriptedPolicy("red", self.rng),
                 "blue": ScriptedPolicy("blue", self.rng),
             }
-            if human_alliance in ("red", "blue"):
-                # 只接管一台；队友仍走同联盟 AI
-                self.manual = ManualPolicy(
-                    ("A",) if human_alliance == "red" else ("C",))
+        if human_alliance in ("red", "blue"):
+            # 只接管一台；队友仍走同联盟 AI（传入自定义 policies 时同样生效）
+            self.manual = ManualPolicy(
+                ("A",) if human_alliance == "red" else ("C",))
         self.policies = policies
         self.world.controller = self._control
 
@@ -80,6 +80,11 @@ class MatchRunner:
             ex.speed = 0.0
             ex.path = []
             ex.goal = None
+            ex.recover_t = 0.0
+            ex.stuck_t = 0.0
+            ex.prog_t = 0.0
+            ex.prog_pos = None
+            ex.replan_t = 0.0
             r = ex.robot
             r.drv_vx = r.drv_vy = r.drv_wz = 0.0
             va = self.world._qvel_adr(r.body)
@@ -132,6 +137,9 @@ class MatchRunner:
 
     # -----------------------------------------------------------------
     def step(self, dt: float) -> None:
+        if self.finished:
+            return
+        phase_before = self.clock.phase
         self.world.step(dt)
         # 换场：步进后可能因接触残留速度，再硬刹一次
         if self.clock.phase == "TRANSITION":
@@ -139,8 +147,8 @@ class MatchRunner:
         self.clock.update(dt)
         if self.clock.phase == "TRANSITION":
             self._freeze_robots()
-        self._check_tips()
-        if not self._auto_scored and self.clock.t >= rules.AUTO_S:
+        self._check_tips(phase_before)
+        if not self._auto_scored and self.clock.t >= self.clock.auto_s:
             self._score_auto()
             if self.auto_only and not self.finished:
                 self._finish_auto()
@@ -196,12 +204,18 @@ class MatchRunner:
                                     True, "G410 NECTAR in FLOWER before T-60")
 
     # -----------------------------------------------------------------
-    def _check_tips(self) -> None:
+    def _check_tips(self, phase: Optional[str] = None) -> None:
+        # 边界步/换场中落定的球仍按 AUTO / TELEOP 记账，避免落入 TRANSITION/FINISHED 被丢分
+        ph = phase or self.clock.phase
+        if ph == "TRANSITION":
+            ph = "AUTO"
+        elif ph == "FINISHED":
+            ph = "TELEOP"
         for alliance in ("red", "blue"):
             now = int(self.world._tips[alliance])
             if now > self._prev_tips[alliance]:
                 for _ in range(now - self._prev_tips[alliance]):
-                    self.score.add_tip(alliance, self.world.time, self.clock.phase)
+                    self.score.add_tip(alliance, self.world.time, ph)
                 self._prev_tips[alliance] = now
 
     def _score_auto(self) -> None:
@@ -283,7 +297,6 @@ class MatchRunner:
                     continue
                 if w._inside_cell(alliance, bid, up, strict=True):
                     load += float(rec["mass"])
-            hive = w.hive_body[alliance]
             mouth = w.mouth_world_point(alliance, up)
             s0 = w._pick_stance(alliance, cell, prefer_dx=-0.32)
             s1 = w._pick_stance(alliance, cell, prefer_dx=+0.32)
@@ -295,7 +308,10 @@ class MatchRunner:
                 # AUTO 阶段红队每场早翻 ~2 s。
                 s0, s1 = s1, s0
             if math.hypot(s0[0] - s1[0], s0[1] - s1[1]) < 0.25:
-                s1 = (s0[0] + 0.5, s0[1])
+                shift = 0.5 if alliance == "red" else -0.5
+                cand = (max(-1.42, min(1.42, s0[0] + shift)), s0[1])
+                nf = w.occ.nearest_free(cand[0], cand[1], max_r=1.0)
+                s1 = (float(nf[0]), float(nf[1])) if nf is not None else cand
             hives[alliance] = HiveObs(
                 alliance=alliance, up_cell=up,
                 load_g=load * 1000.0,

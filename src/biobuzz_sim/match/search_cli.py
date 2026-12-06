@@ -28,7 +28,7 @@ def main(argv: Optional[list] = None) -> int:
     ap.add_argument("--hill-rounds", type=int, default=1)
     ap.add_argument("--hill-top", type=int, default=2)
     ap.add_argument("--max-evals", type=int, default=6,
-                    help="全局评估预算（每次评估很贵，默认 14）")
+                    help="全局评估预算（每次评估很贵，默认 6）")
     ap.add_argument("--search-seed", type=int, default=0)
     ap.add_argument("--out", default=None, help="结果 JSON")
     ap.add_argument("--from-result", default=None,
@@ -74,9 +74,10 @@ def main(argv: Optional[list] = None) -> int:
               f"{args.holdout_start + args.holdout_seeds - 1}，"
               f"共 {args.holdout_seeds} 场（两次配置，约 "
               f"{args.holdout_seeds * 2 * 17 // 60 + 1} 分钟）…")
+        holdout_side = result.get("side", args.side) if args.from_result else args.side
         holdout = validate_holdout(best["params"], result["baseline_params"],
                                    args.holdout_start, args.holdout_seeds,
-                                   args.jobs, args.side)
+                                   args.jobs, holdout_side)
         c, b = holdout["candidate"], holdout["baseline"]
         print(f"  候选：均分 {c['candidate_score_mean']:.1f} / "
               f"RP {c['candidate_rp_mean']:.2f} / 胜率 {c['candidate_win_rate']:.0%} / "
@@ -84,10 +85,12 @@ def main(argv: Optional[list] = None) -> int:
         print(f"  基线：均分 {b['candidate_score_mean']:.1f} / "
               f"RP {b['candidate_rp_mean']:.2f} / 胜率 {b['candidate_win_rate']:.0%} / "
               f"卡死 {b['stuck_per_match']:.1f}")
-        cmp = holdout["compare"]["metrics"]
-        print(f"  配对分差 {cmp['cand_score_diff']['mean']:+.1f}  "
-              f"95% CI [{cmp['cand_score_diff']['lo']:+.1f}, "
-              f"{cmp['cand_score_diff']['hi']:+.1f}]")
+        diff_ci = holdout["compare"]["metrics"]["cand_score_diff"]
+        if diff_ci.get("lo") is None:
+            print(f"  配对分差 {diff_ci['mean']:+.1f}（样本太少，无 95% CI）")
+        else:
+            print(f"  配对分差 {diff_ci['mean']:+.1f}  "
+                  f"95% CI [{diff_ci['lo']:+.1f}, {diff_ci['hi']:+.1f}]")
         acc = holdout["passed"]
         print(f"  验收：胜率≥60% {'✅' if acc['win_rate_ok'] else '❌'} · "
               f"RP+0.5 {'✅' if acc['rp_ok'] else '❌'} "
