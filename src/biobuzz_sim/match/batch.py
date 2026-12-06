@@ -64,7 +64,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     jobs = [(args.seed + i, args.seconds, not args.no_field_collision)
             for i in range(args.n)]
     t0 = time.perf_counter()
-    if args.jobs > 1:
+    if args.jobs > 1 and args.n > 1:
         with ProcessPoolExecutor(max_workers=args.jobs) as ex:
             results = list(ex.map(_run_one, jobs))
     else:
