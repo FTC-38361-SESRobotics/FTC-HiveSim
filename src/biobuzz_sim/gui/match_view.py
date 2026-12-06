@@ -3,11 +3,10 @@
     python run_match.py
     python run_match.py --auto examples/auto/red_2bot.json --mode auto-only
 
-键盘（勾选「玩家接管红队」后生效）：
-  W/S/A/D  让红队 A 车在场地上移动（按 0.6 m 步进给目标点）
-  空格     让 A 车去红方站位投篮
-  E        让 A 车去捡最近的球
-  Q        停车
+人机对战键位对齐 turtle-sim MANUAL V1（勾选「玩家开车」）：
+  WASD 开车 · Q/E 转向 · SHIFT/J 进球 · K/CTRL 吐球
+  SPACE 投篮 · X 强制开火 · ` 或 H 键位表
+  详见 docs/VIEWER.md
 """
 from __future__ import annotations
 
@@ -22,6 +21,9 @@ import numpy as np
 
 try:
     from biobuzz_sim.auto import AutoInterpreter, AutoLoadError, load_auto
+    from biobuzz_sim.gui import gamepad as gp
+    from biobuzz_sim.gui.driver_panel import ControlsHelp, DriverPanel
+    from biobuzz_sim.gui.manual_binds import ManualBinder, tk_key_to_code
     from biobuzz_sim.match import MatchRunner
     from biobuzz_sim.match.eval import build_policies
     from biobuzz_sim.match.opponents import opponent_names
@@ -30,6 +32,9 @@ try:
 except ImportError:                      # 直接跑脚本时把 src/ 加进 sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
     from biobuzz_sim.auto import AutoInterpreter, AutoLoadError, load_auto
+    from biobuzz_sim.gui import gamepad as gp
+    from biobuzz_sim.gui.driver_panel import ControlsHelp, DriverPanel
+    from biobuzz_sim.gui.manual_binds import ManualBinder, tk_key_to_code
     from biobuzz_sim.match import MatchRunner
     from biobuzz_sim.match.eval import build_policies
     from biobuzz_sim.match.opponents import opponent_names
@@ -156,14 +161,15 @@ class MatchView:
         self.cam = self.orbit.to_dict()
         self.camera_mode = self.orbit.mode
 
-    def render(self):
+    def render(self, overlays=None):
         # 兼容：外部若改了 view.cam，拉回 orbit
         if abs(self.cam.get("dist", self.orbit.dist) - self.orbit.dist) > 1e-6 \
                 or abs(self.cam.get("azimuth", self.orbit.azimuth)
                        - self.orbit.azimuth) > 1e-6:
             self.orbit.sync_from_dict(self.cam)
         img = render_rgb(self.renderer, self.runner.world.data, self.orbit,
-                         world=self.runner.world, cam_obj=self.cam_obj)
+                         world=self.runner.world, cam_obj=self.cam_obj,
+                         overlays=overlays)
         self._dirty = False
         return img
 
@@ -181,26 +187,23 @@ class MatchView:
         if not self.paused and not self.runner.finished:
             self.runner.advance(wall_dt * self.speed)
 
-    def tick_realtime(self, max_catchup: int = 24) -> int:
-        """墙钟追赶：落后则连步，超前则停。返回本帧推进次数。"""
+    def tick_realtime(self, max_catchup: int = 4) -> int:
+        """墙钟追赶：落后则连步，超前则停（不硬推进，稳帧）。返回本帧推进次数。"""
         if self.paused or self.runner.finished:
             return 0
         sp = max(float(self.speed), 1e-6)
         target = (time.perf_counter() - self._wall_t0) * sp
         steps = 0
         chunk = 1.0 / 60.0
-        # 落后太多时重锚，避免拖窗后狂追把 UI 卡死
-        if target - self.runner.clock.t > 1.5:
+        # 落后太多直接重锚，宁可掉模拟也不卡成幻灯
+        if target - self.runner.clock.t > 0.40:
             self.resync_clock()
-            target = self.runner.clock.t + chunk
+            return 0
         while (not self.runner.finished
-               and self.runner.clock.t < target
+               and self.runner.clock.t + 1e-9 < target
                and steps < max_catchup):
             self.runner.advance(chunk)
             steps += 1
-        if steps == 0 and not self.runner.finished:
-            self.runner.advance(chunk)
-            steps = 1
         return steps
 
     def close(self) -> None:
@@ -364,6 +367,11 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
             manual_var.set(False)
             manual["on"] = False
             view.runner.policies["red"] = ScriptedPolicy("red", view.runner.rng)
+            driver_hud.set_visible(False)
+            binder.blur()
+            drive_state["made"] = 0
+            drive_state["lock"] = False
+            driver_hud.lock_on = False
 
     def set_speed(s):
         view.speed = float(s)
@@ -402,24 +410,49 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
     manual = {"on": False}
     manual_var = tk.BooleanVar(value=False)
 
+    driver_hud = DriverPanel(canvas)
+    driver_hud.set_visible(False)
+    controls_help = ControlsHelp(canvas)
+    binder = ManualBinder()
+    drive_state = {"lock": False, "cam_i": 0, "made": 0, "ui": True}
+
     def toggle_manual():
         if view.auto_program is not None:
             manual_var.set(False)
             return
         if manual_var.get():
-            view.runner.manual = ManualPolicy(("A", "B"))
-            view.runner.policies["red"] = view.runner.manual
+            # 只接管 A；红方策略仍是 AI，B 继续跑
+            view.runner.manual = ManualPolicy(("A",))
+            if not isinstance(view.runner.policies.get("red"), ScriptedPolicy):
+                view.runner.policies["red"] = ScriptedPolicy(
+                    "red", view.runner.rng)
+            ex = view.runner.executors.get("A")
+            if ex is not None:
+                ex.human_locked = True
+                ex.manual_intake = False
             manual["on"] = True
+            live = view.runner.clock.phase == "TELEOP"
+            driver_hud.set_visible(drive_state["ui"] and live)
+            binder.blur()
         else:
             view.runner.manual = None
             view.runner.policies["red"] = ScriptedPolicy("red", view.runner.rng)
+            ex = view.runner.executors.get("A")
+            if ex is not None:
+                ex.human_locked = False
+                ex.manual_intake = None
             manual["on"] = False
+            driver_hud.set_visible(False)
+            binder.blur()
 
-    chk_manual = tk.Checkbutton(row, text="玩家接管红队", variable=manual_var,
+    chk_manual = tk.Checkbutton(row, text="人机对战(红A)", variable=manual_var,
                                 command=toggle_manual, bg=GUI_BG, fg="#9fe3b0",
                                 selectcolor="#222a33", activebackground=GUI_BG,
                                 font=("Microsoft YaHei UI", 10))
     chk_manual.pack(side="left", padx=(12, 0))
+    manual_hint = tk.StringVar(value="仅 TELEOP 可开  ·  ` 键位")
+    tk.Label(row, textvariable=manual_hint, bg=GUI_BG, fg="#6d7883",
+             font=("Consolas", 9)).pack(side="left", padx=(6, 0))
 
     # ---- AUTO 程序：载入 / 模式 / 导出
     auto_row = tk.Frame(panel, bg=GUI_BG)
@@ -561,68 +594,176 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
     if view.auto_program is not None:
         chk_manual.config(state="disabled")
 
-    # ---- 键盘
-    def move(dx, dy):
-        if not manual["on"] or view.runner.manual is None:
-            return
+    # ---- 键盘 / 手柄：MANUAL V1（turtle-sim）
+    def _driver_snapshot():
         w = view.runner.world
-        p = w.data.xpos[w.robots["A"].body]
-        view.runner.manual.set("A", Action("goto", target=(float(p[0] + dx),
-                                                           float(p[1] + dy))))
+        r = w.robots['A']
+        kinds = []
+        for bid in r.carried:
+            kinds.append(w.elements[bid]['kind'])
+        load = 0.0
+        up = w.up_cell_index('red')
+        for b, rec in w.elements.items():
+            if rec.get('carried') or rec.get('disabled'):
+                continue
+            if w._inside_cell('red', b, up, strict=True):
+                load += float(rec.get('mass', 0.0))
+        tip_pct = 100.0 * load / max(1e-6, w.tip_mass_kg)
+        ex = view.runner.executors['A']
+        err = math.degrees(ex._aim_error())
+        pos = w.data.xpos[r.body]
+        adr = w._qvel_adr(r.body)
+        spd = float(np.linalg.norm(w.data.qvel[adr:adr+2]))
+        return {
+            "name": "HiveSim · 红 A",
+            "meta": "人机对战  ·  麦轮",
+            "carried_kinds": kinds,
+            "zone": ("自动炮台 · 锁 HIVE" if drive_state["lock"]
+                     else "场地移动"),
+            "has_pollen": any("POLLEN" in k for k in kinds),
+            "has_nectar": any(k.startswith("NECTAR") for k in kinds),
+            "aim_err_deg": err,
+            "pitch_deg": float(math.degrees(ex.turret.get("pitch", 0.0)))
+            if kinds else 0.0,
+            "shot_speed": float(ex.turret.get("speed", 0.0)) if kinds else 0.0,
+            "fly_target": (
+                float(ex.compute_turret()["rpm"]) if kinds else
+                driver_hud.fly_rpm * 0.9),
+            "turret_ok": (float(ex.turret.get("ok", 0.0)) if kinds else 0.0),
+            "hive": f"红 HIVE · 上格 {up}",
+            "tip_pct": tip_pct,
+            "shots": ex.shots,
+            "made": drive_state["made"],
+            "speed_in_s": spd / 0.0254,
+        }
 
-    def key_shoot():
-        if not manual["on"] or view.runner.manual is None:
+    def _manual_live() -> bool:
+        """勾选了人机对战，且当前是 TELEOP。"""
+        return (manual["on"] and view.runner.manual is not None
+                and view.runner.clock.phase == "TELEOP")
+
+    def _apply_manual_intent() -> None:
+        m = view.runner.manual
+        if not manual["on"] or m is None:
             return
-        obs = view.runner.obs or view.runner.observe()
-        st = obs.hives["red"].stances[0]
-        view.runner.manual.set("A", Action("shoot", target=st, hive="red"))
-
-    def key_pick():
-        if not manual["on"] or view.runner.manual is None:
+        if view.runner.clock.phase != "TELEOP":
+            # AUTO / 换场：清摇杆，不抢 AI
+            m.set_axes(0.0, 0.0, 0.0)
+            ex = view.runner.executors.get("A")
+            if ex is not None:
+                ex.manual_intake = False
+            binder.blur()
             return
+        intent = binder.poll()
+        vx, vy, wz = intent.vx, intent.vy, intent.wz
+        pad = gp.read_axes(0)
+        if pad is not None:
+            lx, ly, rx = pad
+            # 左摇杆：ly 前进、lx 左移；右摇杆 X 转向
+            vx = float(np.clip(vx / ManualPolicy.MAX_VX + ly, -1.0, 1.0)
+                       * ManualPolicy.MAX_VX)
+            vy = float(np.clip(vy / ManualPolicy.MAX_VY - lx, -1.0, 1.0)
+                       * ManualPolicy.MAX_VY)
+            wz = float(np.clip(wz / ManualPolicy.MAX_WZ - rx, -1.0, 1.0)
+                       * ManualPolicy.MAX_WZ)
+        ex = view.runner.executors["A"]
+        # 自动炮台：解弹道 + 飞轮 EST；锁定时持续对准格口
+        sol = ex.compute_turret() if ex.robot.carried else None
+        if drive_state["lock"] and ex.robot.carried:
+            err = ex._aim_error()
+            assist = float(np.clip(3.0 * err, -ManualPolicy.MAX_WZ,
+                                   ManualPolicy.MAX_WZ))
+            if abs(vx) + abs(vy) + abs(wz) < 1e-6:
+                wz = assist
+            else:
+                wz = float(np.clip(wz + 0.7 * assist,
+                                   -ManualPolicy.MAX_WZ, ManualPolicy.MAX_WZ))
+            if intent.aim_nudge:
+                wz += intent.aim_nudge * 1.2
+            if sol is not None:
+                driver_hud.fly_target = float(sol["rpm"])
+        elif intent.aim_nudge and drive_state["lock"]:
+            wz += intent.aim_nudge * 1.2
+        elif sol is not None:
+            # 未锁定也预热飞轮到当前解
+            driver_hud.fly_target = float(sol["rpm"]) * 0.85
+        m.set_axes(vx=vx, vy=vy, wz=wz)
+        ex.human_locked = True
+        # J/SHIFT：只开吸球闸，不发 collect 自动驾驶
+        ex.manual_intake = bool(intent.intake)
         obs = view.runner.obs or view.runner.observe()
-        p = view.runner.world.data.xpos[view.runner.world.robots["A"].body]
-        if obs.balls:
-            b = min(obs.balls, key=lambda b: (b.x - p[0]) ** 2 + (b.y - p[1]) ** 2)
-            view.runner.manual.set("A", Action("collect", ball=b.id))
+        if intent.shoot_edge or intent.force_edge:
+            # SPACE/X：就地出手（弹道解），绝不切到 shoot 站位 AI
+            before = ex.shots
+            loose = 55.0 if drive_state["lock"] else 45.0
+            if ex.force_fire(loose_deg=loose):
+                if ex.shots > before:
+                    drive_state['made'] += 1
+            if sol is not None:
+                driver_hud.fly_target = float(sol["rpm"])
+        elif intent.outtake_edge:
+            ex.outtake_one()
+        elif intent.flower_edge and obs.flowers:
+            # 够得到才放，不开过去
+            fl = obs.flowers[0]
+            p = view.runner.world.data.xpos[view.runner.world.robots["A"].body]
+            if (fl.x - p[0]) ** 2 + (fl.y - p[1]) ** 2 < 0.55 ** 2:
+                ex._maybe_place_flower((fl.x, fl.y))
+        if intent.lock_edge:
+            drive_state['lock'] = not drive_state['lock']
+            driver_hud.lock_on = drive_state['lock']
+        if intent.camera_edge:
+            drive_state['cam_i'] = (drive_state['cam_i'] + 1) % len(PRESET_ORDER)
+            cam(PRESET_ORDER[drive_state['cam_i']])
+        if intent.pause_edge:
+            toggle_pause()
+        if intent.hide_ui_edge:
+            drive_state['ui'] = not drive_state['ui']
+            driver_hud.set_visible(drive_state['ui'] and manual['on'])
+        if intent.reset_edge:
+            restart()
+        if intent.help_edge:
+            controls_help.toggle()
+        if intent.drive_focus_edge:
+            cam('follow_A')
 
-    def key_idle(_=None):
-        if manual["on"] and view.runner.manual is not None:
-            view.runner.manual.set("A", Action("idle"))
+    def _on_key_press(e):
+        code = tk_key_to_code(e)
+        if code in ('plus', 'equal'):
+            if view.speed < 1.0:
+                set_speed(min(4.0, round(view.speed * 2.0, 2)))
+            else:
+                set_speed(min(4.0, view.speed + 1.0))
+            return
+        if code == 'minus':
+            if view.speed <= 1.0:
+                set_speed(0.5)
+            else:
+                set_speed(max(0.5, view.speed - 1.0))
+            return
+        if code.isdigit():
+            if code == '0':
+                view.orbit.distance = 6.5
+                view._dirty = True
+            else:
+                idx = int(code) - 1
+                if 0 <= idx < len(PRESET_ORDER):
+                    cam(PRESET_ORDER[idx])
+            return
+        if not manual['on'] or view.runner.clock.phase != "TELEOP":
+            if code in ('p', 'escape'):
+                toggle_pause()
+            if code in ('grave', 'h', 'slash'):
+                controls_help.toggle()
+            return
+        binder.press(code)
 
-    def key_pause(_e=None):
-        toggle_pause()
+    def _on_key_release(e):
+        binder.release(tk_key_to_code(e))
 
-    def key_speed_up(_e=None):
-        if view.speed < 1.0:
-            set_speed(min(4.0, round(view.speed * 2.0, 2)))
-        else:
-            set_speed(min(4.0, view.speed + 1.0))
-
-    def key_speed_down(_e=None):
-        if view.speed <= 1.0:
-            set_speed(0.5)
-        else:
-            set_speed(max(0.5, view.speed - 1.0))
-
-    def key_preset(idx: int, _e=None):
-        if 0 <= idx < len(PRESET_ORDER):
-            cam(PRESET_ORDER[idx])
-
-    root.bind("<KeyPress-w>", lambda e: move(0.0, 0.6))
-    root.bind("<KeyPress-s>", lambda e: move(0.0, -0.6))
-    root.bind("<KeyPress-a>", lambda e: move(-0.6, 0.0))
-    root.bind("<KeyPress-d>", lambda e: move(0.6, 0.0))
-    root.bind("<space>", lambda e: key_shoot())
-    root.bind("<KeyPress-e>", lambda e: key_pick())
-    root.bind("<KeyPress-q>", key_idle)
-    root.bind("<KeyPress-p>", key_pause)
-    root.bind("<KeyPress-P>", key_pause)
-    root.bind("<KeyPress-plus>", key_speed_up)
-    root.bind("<KeyPress-equal>", key_speed_up)
-    root.bind("<KeyPress-minus>", key_speed_down)
-    for i in range(8):
-        root.bind(f"<KeyPress-{i + 1}>", lambda e, i=i: key_preset(i))
+    root.bind('<KeyPress>', _on_key_press)
+    root.bind('<KeyRelease>', _on_key_release)
+    root.bind('<FocusOut>', lambda _e: binder.blur())
 
     def _on_orbit():
         view._sync_cam_dict()
@@ -673,11 +814,13 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
             canvas.winfo_width() // 2, canvas.winfo_height() // 2,
             window=win)
 
-    # ---- 主循环：墙钟追赶 + 等比 letterbox（不拉伸）
+    # ---- 主循环：目标 60 fps；追帧封顶，避免卡顿螺旋
     img_ref = {"photo": None, "item": None, "paused_skip": 0, "rgb": None,
-               "frame_i": 0}
+               "frame_i": 0, "last_cw": 0, "last_ch": 0}
     fps = {"t": time.perf_counter(), "n": 0, "v": 0.0}
-    TARGET_DT = 1.0 / 30.0
+    TARGET_DT = 1.0 / 60.0
+    HUD_DT = 0.10
+    hud_t = {"last": 0.0}
 
     def _blit(rgb, cw, ch):
         pil, ox, oy = letterbox_image(rgb, cw, ch)
@@ -689,16 +832,40 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
             canvas.itemconfig(img_ref["item"], image=photo)
             canvas.coords(img_ref["item"], ox, oy)
         img_ref["photo"] = photo
+        img_ref["last_cw"], img_ref["last_ch"] = cw, ch
 
     def loop():
         now = time.perf_counter()
         dragging = ui["dragging"]
-        view.tick_realtime(max_catchup=4 if dragging else 24)
+        if manual["on"]:
+            _apply_manual_intent()
+            live = _manual_live()
+            driver_hud.set_visible(drive_state["ui"] and live)
+            if live:
+                try:
+                    driver_hud.update(_driver_snapshot())
+                except Exception:
+                    pass
+            phase = view.runner.clock.phase
+            if phase == "TELEOP":
+                manual_hint.set("TELEOP 操控中  ·  ` 键位")
+                # AUTO/换场会清 human_locked；进 TELEOP 重新锁回人手
+                ex_a = view.runner.executors.get("A")
+                if ex_a is not None:
+                    ex_a.human_locked = True
+            elif phase == "AUTO":
+                manual_hint.set("AUTO 中 AI 开车  ·  等 TELEOP")
+            else:
+                manual_hint.set(f"{phase} 全体静止  ·  ` 键位")
+            if controls_help.visible:
+                controls_help.set_visible(True)
+        catch = 2 if dragging else max(2, min(5, int(2 + view.speed * 2)))
+        view.tick_realtime(max_catchup=catch)
         need_draw = (not view.paused) or view._dirty or img_ref["photo"] is None
         if view.paused and not need_draw:
             img_ref["paused_skip"] += 1
             if img_ref["paused_skip"] % 4 != 0:
-                root.after(33, loop)
+                root.after(16, loop)
                 return
         else:
             img_ref["paused_skip"] = 0
@@ -707,21 +874,34 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
         ch = max(1, canvas.winfo_height())
         img_ref["frame_i"] += 1
 
+        def _shot_overlay():
+            if not (manual["on"] and view.runner.manual is not None
+                    and view.runner.clock.phase == "TELEOP"):
+                return None
+            ex = view.runner.executors.get("A")
+            if ex is None or not ex.robot.carried:
+                return None
+            return ex.predict_shot_arc()
+
         if dragging:
-            # 拖窗：降到约 10fps 重绘，用缓存帧 letterbox，不重建 Renderer
+            # 拖窗：降采样重绘，用缓存帧 letterbox
             if img_ref["rgb"] is not None and img_ref["frame_i"] % 3 == 0:
                 _blit(img_ref["rgb"], cw, ch)
             elif need_draw and img_ref["frame_i"] % 3 == 0:
-                img_ref["rgb"] = view.render()
+                img_ref["rgb"] = view.render(overlays=_shot_overlay())
                 _blit(img_ref["rgb"], cw, ch)
         elif need_draw:
-            img_ref["rgb"] = view.render()
+            img_ref["rgb"] = view.render(overlays=_shot_overlay())
             _blit(img_ref["rgb"], cw, ch)
 
         fps["n"] += 1
         if now - fps["t"] >= 0.5:
             fps["v"] = fps["n"] / (now - fps["t"])
             fps["t"], fps["n"] = now, 0
+
+        # HUD 文字降到 ~10 Hz，省 Tk 开销
+        if now - hud_t["last"] >= HUD_DT or view.runner.finished:
+            hud_t["last"] = now
             snap = view.opponent_snapshot()
             if snap:
                 bits = []
@@ -737,26 +917,25 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
                 opp_info.set(" · ".join(bits))
             else:
                 opp_info.set("")
-
-        runner = view.runner
-        clock = runner.clock
-        phase_var.set(phase_title(clock.phase))
-        clock_var.set(f"{clock.remaining:5.1f}")
-        sc = runner.score.summary()
-        red_var.set(str(sc["red"]["score"]))
-        blue_var.set(str(sc["blue"]["score"]))
-        tip_var.set(f"TIP {sc['red']['tips']} : {sc['blue']['tips']}"
-                    f"   ×{view.speed:g}"
-                    + ("  暂停" if view.paused else ""))
-        fps_var.set(f"{fps['v']:.0f} fps  {view.W}×{view.H}")
-        lines = recent_events(runner.score.events, 5)
-        event_var.set("  |  ".join(lines) if lines else "（暂无得分事件）")
-
-        if runner.finished:
-            show_end_screen()
+            runner = view.runner
+            clock = runner.clock
+            phase_var.set(phase_title(clock.phase))
+            clock_var.set(f"{clock.remaining:5.1f}")
+            sc = runner.score.summary()
+            red_var.set(str(sc["red"]["score"]))
+            blue_var.set(str(sc["blue"]["score"]))
+            tip_var.set(f"TIP {sc['red']['tips']} : {sc['blue']['tips']}"
+                        f"   ×{view.speed:g}"
+                        + ("  暂停" if view.paused else ""))
+            fps_var.set(f"{fps['v']:.0f} fps  {view.W}×{view.H}")
+            lines = recent_events(runner.score.events, 5)
+            event_var.set("  |  ".join(lines) if lines else "（暂无得分事件）")
+            if runner.finished:
+                show_end_screen()
 
         elapsed = time.perf_counter() - now
-        root.after(max(1, int((TARGET_DT - elapsed) * 1000)), loop)
+        delay_ms = int(round((TARGET_DT - elapsed) * 1000.0))
+        root.after(max(1, delay_ms), loop)
 
     root.after(80, loop)
     root.mainloop()

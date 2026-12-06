@@ -96,14 +96,17 @@ def build_robot(key: str, name: str, x: float, y: float, yaw_deg: float = 0.0,
     wheels: List[str] = []
     act_wheels: List[str] = []
 
-    # ---------------- 质量预算（逐件真实质量） ----------------
+    # ---------------- 质量预算（公开规格 + 竞技车典型值） ----------------
+    # 参考：FTC 上限 42 lb≈19 kg；Logic Legion Neptune 9 kg；Onyx 优化器默认 29 lb≈13 kg
     frame_mass = sum(_rail_mass(L) for L in (ROBOT_L, ROBOT_L, ROBOT_W, ROBOT_W)) * 1.0
     frame_mass += 0.6 * 2                    # 两层横梁/角件
     electronics = 0.20 + 0.42 + 0.18 + 0.25  # hub + 电池 + 手机 + 走线
     motors = 4 * MOTOR_DRIVE_MASS + 2 * MOTOR_LAUNCH_MASS + MOTOR_DRIVE_MASS
     structure = 0.9                           # 发射器支架/料仓/护板
-    body_mass = frame_mass + electronics + motors + structure
-    body_mass = round(body_mass, 2)
+    wheels_m = 4 * WHEEL_MASS
+    # 补齐到竞技整车 ~12.5 kg（含配重/护板/线材）
+    body_mass = frame_mass + electronics + motors + structure + wheels_m
+    body_mass = max(12.5, round(body_mass, 2))
 
     qz = (math.cos(math.radians(yaw_deg) / 2), 0.0, 0.0,
           math.sin(math.radians(yaw_deg) / 2))
@@ -112,8 +115,10 @@ def build_robot(key: str, name: str, x: float, y: float, yaw_deg: float = 0.0,
     out.append(f'    <body name="{name}" pos="{f(x)} {f(y)} {f(spawn_z)}" '
                f'quat="{f(qz[0])} {f(qz[1])} {f(qz[2])} {f(qz[3])}">')
     out.append('      <freejoint/>')
-    ix, iy, iz = _box_inertia(body_mass, ROBOT_L, ROBOT_W, CHASSIS_H + 0.16)
-    out.append(f'      <inertial pos="0 0 {f(-0.03)}" mass="{f(body_mass)}" '
+    # 匀质板 I=m(L²+W²)/12 会偏小（质量在轮边）→ ×1.45 近似
+    ix, iy, iz = _box_inertia(body_mass, ROBOT_L, ROBOT_W, CHASSIS_H + 0.20)
+    ix, iy, iz = ix * 1.35, iy * 1.35, iz * 1.45
+    out.append(f'      <inertial pos="0 0 {f(-0.02)}" mass="{f(body_mass)}" '
                f'diaginertia="{f(ix)} {f(iy)} {f(iz)}"/>')
 
     # ---------------- 铝型材框架（4 长 + 4 短，双层） ----------------
@@ -192,8 +197,10 @@ def build_robot(key: str, name: str, x: float, y: float, yaw_deg: float = 0.0,
 
     # 简化碰撞体（不可见）：结构细节都是视觉件，碰撞用这一个盒子 + 四个轮球，
     # 这是实测最稳的组合（整装细节当碰撞体时会出现只有 2 轮着地）。
+    # 碰撞盒：μ≈0.55（场砖+麦轮社区估计）；solref 偏软减少「轻飘弹开」
     out.append('      <geom name="{n}_body" type="box" pos="0 0 -0.01" '
-               'size="0.20 0.20 0.062" mass="0" friction="0.5" '
+               'size="0.20 0.20 0.062" mass="0" friction="0.7 0.15 0.01" '
+               'solref="0.012 1" solimp="0.9 0.95 0.001" '
                'rgba="0 0 0 0" contype="2" conaffinity="5"/>'.replace("{n}", name))
 
     # ---------------- 2 个舵机（hood / claw） ----------------

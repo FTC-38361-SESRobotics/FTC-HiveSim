@@ -67,7 +67,7 @@ python run_match.py
 - **AUTO 程序**：载入 / 校验 / 只跑 AUTO / AUTO + AI / 导出报告
 - **对手**：`scripted_v020` / `counter_blocker` / `counter_poacher` / `counter_mix` / `counter_utility`
   —— 换对手会重开一局，底栏实时显示它封了几次站位、抢了几颗球
-- 勾选「玩家接管红队」：WASD 移动 A 车、空格投篮、E 捡球、Q 停车
+- 勾选「人机对战(红A)」：麦轮全向（WASD 平移、QE 转向），B 车仍 AI；`` ` `` 看键位；HUD 为 HiveSim 原创面板
 - 拖动画面旋转、滚轮缩放、窗口可拉伸
 
 不想开窗口跑批量：
@@ -120,6 +120,11 @@ python run_auto.py examples/auto/red_2bot.json --seed 7 --full     # 整场
 - 详细规格、实测出来的坑和报告字段：见 [docs/AUTO_PROGRAMS.md](docs/AUTO_PROGRAMS.md)。
 
 ## 历史版本
+
+### v0.8.0
+- 手动麦轮与 AI 同一套底盘；换场刹停；投球高抛，打不进不投
+- HIVE 下方四角腿有碰撞，通道人手和 AI 都能过
+- 停车不再原地蠕动；整车质量与惯量按公开 FTC 量级
 
 ### v0.7.0
 - **观赛窗**：共享相机预设、HUD 事件文案、960×640 letterbox（拖窗不拉伸 / 不重建 Renderer）

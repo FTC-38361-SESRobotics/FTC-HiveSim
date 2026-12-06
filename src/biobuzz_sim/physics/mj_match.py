@@ -89,6 +89,12 @@ class MjRobot:
     detour: Optional[np.ndarray] = None
     detour_t: float = 0.0
     wheel_qadr: List[int] = field(default_factory=list)
+    # 底盘滤波状态（惯性）
+    drv_vx: float = 0.0
+    drv_vy: float = 0.0
+    drv_wz: float = 0.0
+    plane_yaw: float = 0.0
+    plane_yaw_init: bool = False
 
 
 class MjMatch:
@@ -170,7 +176,8 @@ class MjMatch:
                              '  <compiler angle="radian" autolimits="true"/>',
                              '  <option timestep="0.0041666667" integrator="implicitfast" '
                              'cone="elliptic" impratio="10" gravity="0 0 -9.81"/>',
-                             '  <default><geom friction="0.35" solref="0.006 1"/></default>',
+                             '  <default><geom friction="0.55" solref="0.008 1" '
+                             'solimp="0.9 0.95 0.001"/></default>',
                              '  <visual>',
                              '    <global offwidth="2560" offheight="1600"/>',
                              '    <headlight ambient="0.45 0.45 0.45" diffuse="0.6 0.6 0.6" '
@@ -214,14 +221,14 @@ class MjMatch:
         # 没有时退回旧的"一零件一 OBB"（框架腿会因稀疏被跳过 → 机器人穿过去）。
         if self.field_collision:
             import json
+            from biobuzz_sim.physics.field_collision import voxel_blocks_robot
             adir = Path(__file__).resolve().parent.parent / "assets" / "field"
             vpath = adir / "collision_voxel.json"
             opath = adir / "collision_parts.json"
             if vpath.is_file():
                 for e in json.loads(vpath.read_text(encoding="utf-8")):
-                    if e.get("cat") == "perimeter":
-                        # 体素里的 perimeter 坐标是错位的「幽灵墙」（穿过场地中央），
-                        # 真正的围墙由下面四面墙承担，直接跳过。
+                    # perimeter 幽灵墙 + HIVE 下长条矮盒（空气墙）一律跳过
+                    if not voxel_blocks_robot(e):
                         continue
                     px, py, pz = e["pos"]
                     hx, hy, hz = e["half"]
@@ -245,6 +252,16 @@ class MjMatch:
                         f'quat="{_f(qw)} {_f(qx)} {_f(qy)} {_f(qz)}" '
                         'friction="0.6" rgba="0 0 0 0" group="3" contype="1" conaffinity="7"/>'
                     )
+            # 稀疏体素腿会隧穿：补四根粗立柱，HIVE 正下方仍可穿行
+            from biobuzz_sim.physics.field_collision import aframe_leg_boxes
+            for i, ((px, py, pz), (hx, hy, hz)) in enumerate(aframe_leg_boxes()):
+                parts.append(
+                    f'    <geom name="aframe_col_{i}" type="box" '
+                    f'pos="{_f(px)} {_f(py)} {_f(pz)}" '
+                    f'size="{_f(hx)} {_f(hy)} {_f(hz)}" '
+                    'friction="0.7" rgba="0 0 0 0" group="3" '
+                    'contype="1" conaffinity="7"/>'
+                )
 
         # （原中央灰色立柱已删除：用户反馈它不该出现）
 
@@ -364,7 +381,15 @@ class MjMatch:
                 self.elements[bid]["initial"] = False
                 rob.carried.append(bid)
                 self.set_ball_active(bid, False)
+                self.set_ball_visible(bid, True)
 
+        mujoco.mj_forward(self.model, self.data)
+        # 开局预装球立刻钉到车顶，避免首帧看不见
+        for rob in self.robots.values():
+            if not rob.plane_yaw_init:
+                rob.plane_yaw = self._yaw_from_qpos(rob)
+                rob.plane_yaw_init = True
+        self._pin_all_carried()
         mujoco.mj_forward(self.model, self.data)
 
         # 出生点净化：把落在机器人脚下的散球挪开（否则会把机器人顶歪、只有 1 轮着地）
@@ -552,8 +577,9 @@ class MjMatch:
             meta = self._robot_meta[key]
             color = ((0.86, 0.16, 0.16, 1.0) if alliance == "red"
                      else (0.14, 0.36, 0.92, 1.0))
-            cfg = replace(self.our_cfg, name=f"robot_{key}", mass_kg=10.5,
-                          max_speed_m_s=1.55, max_accel_m_s2=2.6, color=color)
+            # 典型竞技 FTC：9–15 kg（规则上限 19 kg / 42 lb）；取 12.5 kg
+            cfg = replace(self.our_cfg, name=f"robot_{key}", mass_kg=12.5,
+                          max_speed_m_s=1.70, max_accel_m_s2=2.4, color=color)
             rob = MjRobot(key=key, alliance=alliance, body=bid, cfg=cfg,
                           start_xy=tuple(meta["start"]))
             for wi in range(4):
@@ -868,47 +894,205 @@ class MjMatch:
         w, x, y, z = float(q[0]), float(q[1]), float(q[2]), float(q[3])
         return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
 
-    def _apply_mecanum(self, r: MjRobot, vx: float, vy: float, wz: float) -> None:
-        """底盘驱动：轮速伺服（沿机身 x）+ 偏航力矩。
+    def _yaw_from_qpos(self, r: MjRobot) -> float:
+        """直接读 freejoint 四元数（不依赖可能过期的 xquat）。"""
+        qa = self._qpos_adr(r.body)
+        w = float(self.data.qpos[qa + 3])
+        x = float(self.data.qpos[qa + 4])
+        y = float(self.data.qpos[qa + 5])
+        z = float(self.data.qpos[qa + 6])
+        return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
 
-        两个实测结论（决定了这里的写法）：
-        1. 球轮只能沿铰链方向（机身 x）滚动，侧向推 40 N 也完全不动 —— 所以
-           `vy` 不参与驱动，上层执行器用「先转向、再前进」。
-        2. 在质心施加力（`xfrc_applied`）会把车头顶起来，只剩一个轮子着地，
-           之后力控推不动、倒车也无效（实测死锁）。改走轮速执行器后受力在
-           接地点，1.15 m/s 稳定、四轮着地。
+    # 简化底盘 freejoint 静息高度（build_simple_robot body z）
+    ROBOT_REST_Z = 0.160
+
+    # 线/角速度爬升（有惯性）；减速略快
+    # 真实量级（Onyx/社区）：μ≈0.5 麦轮 → a≈μg·0.7≈3.4 m/s²；
+    # 电机力矩余量大，抓地限制；偏沉一点做出「有惯量」的手感。
+    DRV_ACC_LIN = 2.4       # m/s²（约 0.25 g）
+    DRV_DEC_LIN = 3.6       # 刹车略大于加速
+    DRV_ACC_ANG = 5.0       # rad/s²（Izz≈0.5 → 需约 2.5 N·m）
+    DRV_DEC_ANG = 7.5
+    DRV_V_MAX = 1.85        # m/s，负载顶速（空载常到 ~2.2）
+    DRV_W_MAX = 3.2         # rad/s
+
+    @staticmethod
+    def _approach(cur: float, tgt: float, dt: float,
+                  acc: float, dec: float) -> float:
+        rate = acc if abs(tgt) > abs(cur) and tgt * cur >= 0 else dec
+        step = rate * max(float(dt), 1e-4)
+        d = float(tgt) - float(cur)
+        if abs(d) <= step:
+            return float(tgt)
+        return float(cur) + math.copysign(step, d)
+
+    def _stabilize_chassis(self, r: MjRobot, yaw: Optional[float] = None,
+                           hard: bool = False) -> None:
+        """锁俯仰/滚转，只留偏航。z 软回落，避免每帧硬钉造成抽搐。"""
+        qa = self._qpos_adr(r.body)
+        va = self._qvel_adr(r.body)
+        if yaw is None:
+            yaw = r.plane_yaw if r.plane_yaw_init else self._yaw_from_qpos(r)
+        half = 0.5 * float(yaw)
+        z = float(self.data.qpos[qa + 2])
+        if hard or abs(z - self.ROBOT_REST_Z) > 0.05:
+            self.data.qpos[qa + 2] = self.ROBOT_REST_Z
+        else:
+            self.data.qpos[qa + 2] = z + 0.25 * (self.ROBOT_REST_Z - z)
+        self.data.qpos[qa + 3] = math.cos(half)
+        self.data.qpos[qa + 4] = 0.0
+        self.data.qpos[qa + 5] = 0.0
+        self.data.qpos[qa + 6] = math.sin(half)
+        self.data.qvel[va + 2] = 0.0
+        self.data.qvel[va + 3] = 0.0
+        self.data.qvel[va + 4] = 0.0
+        self.data.qvel[va + 5] = 0.0
+
+    def _apply_mecanum(self, r: MjRobot, vx: float, vy: float, wz: float,
+                       dt: float = 0.0) -> None:
+        """麦轮全向：机体系速度指令 → 带惯性的平面运动学。
+
+        简化底盘不能靠轮地摩擦真侧移，故平移/偏航仍走运动学；用加速度
+        爬升做出惯性，靠边时削掉外法向速度，减轻「空气墙」硬撞感。
         """
-        rad = max(1e-3, r.cfg.wheel_radius_m)
-        wv = float(np.clip(vx / rad, -45.0, 45.0))
-        for ai in r.actuators:
-            self.data.ctrl[ai] = wv
-        # 偏航：运动学角速度。球轮没有真实 45° 滚子（滚子是视觉件），
-        # 靠车身力矩原地转会翘头/跳（实测 z 从 0.16 m 抬到 0.3–0.49 m），
-        # 差速转向又几乎转不动。这里和 HIVE 翻转一样用运动学角速度；
-        # 平移、球/车碰撞仍是真实物理。
+        dt = max(float(dt), 1e-4)
+        if not r.plane_yaw_init:
+            r.plane_yaw = self._yaw_from_qpos(r)
+            r.plane_yaw_init = True
+
+        vx = float(np.clip(vx, -self.DRV_V_MAX, self.DRV_V_MAX))
+        vy = float(np.clip(vy, -self.DRV_V_MAX, self.DRV_V_MAX))
+        wz = float(np.clip(wz, -self.DRV_W_MAX, self.DRV_W_MAX))
+        r.drv_vx = self._approach(r.drv_vx, vx, dt,
+                                  self.DRV_ACC_LIN, self.DRV_DEC_LIN)
+        r.drv_vy = self._approach(r.drv_vy, vy, dt,
+                                  self.DRV_ACC_LIN, self.DRV_DEC_LIN)
+        r.drv_wz = self._approach(r.drv_wz, wz, dt,
+                                  self.DRV_ACC_ANG, self.DRV_DEC_ANG)
+
+        r.plane_yaw = r.plane_yaw + r.drv_wz * dt
+        r.plane_yaw = (r.plane_yaw + math.pi) % (2 * math.pi) - math.pi
+        yaw = r.plane_yaw
+        c, s = math.cos(yaw), math.sin(yaw)
+        wx = c * r.drv_vx - s * r.drv_vy
+        wy = s * r.drv_vx + c * r.drv_vy
+
+        # 围墙：只削/反弹法向，切向照开（撞一下继续滑，不低速刮行）
+        qa = self._qpos_adr(r.body)
+        x, y = float(self.data.qpos[qa]), float(self.data.qpos[qa + 1])
+        lim = FIELD_HALF_M - 0.22
+        wx, wy = self._slide_field_bounds(r, x, y, wx, wy, lim, qa)
+
         adr = self._qvel_adr(r.body)
-        self.data.qvel[adr + 5] = float(np.clip(wz, -2.5, 2.5))
+        vmax = self.DRV_V_MAX
+        self.data.qvel[adr + 0] = float(np.clip(wx, -vmax, vmax))
+        self.data.qvel[adr + 1] = float(np.clip(wy, -vmax, vmax))
+        self._stabilize_chassis(r, yaw=yaw)
+
+        rad = max(1e-3, r.cfg.wheel_radius_m)
+        spin = float(np.clip(math.hypot(r.drv_vx, r.drv_vy) / rad, -45.0, 45.0))
+        if r.drv_vx < -1e-3:
+            spin = -spin
+        for ai in r.actuators:
+            self.data.ctrl[ai] = spin
+
+    def _slide_field_bounds(self, r: MjRobot, x: float, y: float,
+                            wx: float, wy: float, lim: float,
+                            qa: int) -> Tuple[float, float]:
+        """贴墙时去掉外法向、保留切向，硬顶时轻微回弹并夹回场内。"""
+        nx = ny = 0.0
+        if x >= lim:
+            nx = 1.0
+            self.data.qpos[qa] = lim
+        elif x <= -lim:
+            nx = -1.0
+            self.data.qpos[qa] = -lim
+        if y >= lim:
+            ny = 1.0
+            self.data.qpos[qa + 1] = lim
+        elif y <= -lim:
+            ny = -1.0
+            self.data.qpos[qa + 1] = -lim
+        # 软区：靠近墙时逐渐削外法向（不乘到切向）
+        margin = 0.14
+        if nx == 0.0 and ny == 0.0:
+            if x > lim - margin:
+                nx = 1.0
+            elif x < -lim + margin:
+                nx = -1.0
+            if y > lim - margin:
+                ny = 1.0
+            elif y < -lim + margin:
+                ny = -1.0
+        if nx != 0.0 or ny != 0.0:
+            nlen = math.hypot(nx, ny) or 1.0
+            nx, ny = nx / nlen, ny / nlen
+            vn = wx * nx + wy * ny
+            if vn > 0.0:
+                # 硬顶：反弹；软区：只去掉法向，切向继续开
+                hard = (abs(x) >= lim - 1e-4) or (abs(y) >= lim - 1e-4)
+                wx -= vn * nx
+                wy -= vn * ny
+                if hard:
+                    wx -= 0.35 * vn * nx
+                    wy -= 0.35 * vn * ny
+                yaw = r.plane_yaw if r.plane_yaw_init else self._yaw_from_qpos(r)
+                c, s = math.cos(yaw), math.sin(yaw)
+                r.drv_vx = c * wx + s * wy
+                r.drv_vy = -s * wx + c * wy
+        return wx, wy
 
 
     # -----------------------------------------------------------------
     def _pick_stance(self, alliance: str, cell_c,
                      prefer_dx: float = 0.0) -> Tuple[float, float]:
-        """沿格口方向扫描，选最接近理想弹道距离（0.92 m）的**可达**发射位。"""
-        hive_pos = self.data.xpos[self.hive_body[alliance]]
-        outward_y = 1.0 if cell_c[1] >= hive_pos[1] else -1.0
+        """沿格口水平外法向选发射位。
+
+        场边膨胀后 |y|≳1.55 不可达；理想水平距 ~1.15 m（高抛仍进格）。
+        必须落在 occ.free 上，否则 AI 永远到不了 STANCE_TOL。
+        """
+        idx = self.up_cell_index(alliance)
+        try:
+            axis = self.mouth_dir_world(alliance, idx)
+            outward = np.array([float(axis[0]), float(axis[1])], dtype=float)
+            n = float(np.linalg.norm(outward))
+            if n < 1e-6:
+                outward = np.array([0.0, 1.0 if cell_c[1] >= 0 else -1.0])
+            else:
+                outward = outward / n
+        except Exception:
+            outward = np.array([0.0, 1.0 if cell_c[1] >= 0 else -1.0])
+        side = np.array([-outward[1], outward[0]])
+        mouth = self.mouth_world_point(alliance, idx)
+        mx, my = float(mouth[0]), float(mouth[1])
+        lim = 1.42
         best, best_err = None, 1e9
-        for d in [x * 0.05 for x in range(15, 27)]:
-            for dx in (0.0, 0.10, -0.10, 0.20, -0.20, 0.30, -0.30):
-                x = float(cell_c[0] + dx)
-                y = float(cell_c[1] + outward_y * d)
-                if not self.occ.free(x, y):
+        # 0.95 … 1.25 m，且周围一圈也空：别贴墙，否则会顶着墙蠕动到不了点
+        for d in [x * 0.05 for x in range(19, 26)]:
+            for dx in (0.0, 0.16, -0.16, 0.32, -0.32, prefer_dx):
+                x = mx + outward[0] * d + side[0] * (dx + prefer_dx)
+                y = my + outward[1] * d + side[1] * (dx + prefer_dx)
+                if abs(x) > lim or abs(y) > lim:
                     continue
-                err = abs(d - 1.12) + abs(dx - prefer_dx) * 1.2
+                if not self._stance_clear(x, y):
+                    continue
+                err = abs(d - 1.05) + abs(dx) * 0.8
                 if err < best_err:
-                    best, best_err = (x, y), err
+                    best, best_err = (float(x), float(y)), err
         if best is None:
-            best = (float(cell_c[0]), float(cell_c[1] + outward_y * 1.12))
-        return best
+            raw = (mx + outward[0] * 1.15 + side[0] * prefer_dx,
+                   my + outward[1] * 1.15 + side[1] * prefer_dx)
+            nf = self.occ.nearest_free(raw[0], raw[1], max_r=1.4)
+            best = (float(nf[0]), float(nf[1])) if nf is not None else raw
+        return (float(best[0]), float(best[1]))
+
+    def _stance_clear(self, x: float, y: float) -> bool:
+        """站位本身和四周 8 cm 都要可走，避免贴死墙边。"""
+        for dx, dy in ((0.0, 0.0), (0.10, 0.0), (-0.10, 0.0),
+                       (0.0, 0.10), (0.0, -0.10)):
+            if not self.occ.free(x + dx, y + dy):
+                return False
+        return True
 
     def _drive_logic(self, dt: float) -> None:
         """任务状态机：COLLECT → TRAVEL → AIM → LAUNCH。
@@ -1010,20 +1194,21 @@ class MjMatch:
             speed = min(nav_cfg.max_speed_m_s, 1.1)
             if ns.mode in ("AIM", "LAUNCH"):
                 # 原地对准：靠偏航助力转向
-                self._apply_mecanum(r, 0.0, 0.0, float(np.clip(3.2 * err, -3.2, 3.2)))
+                self._apply_mecanum(r, 0.0, 0.0,
+                                    float(np.clip(3.2 * err, -3.2, 3.2)), dt=dt)
                 if ns.mode == "LAUNCH" and r.cooldown <= 0 and r.carried:
                     if self._shoot(r, cell_c):
                         r.cooldown = 1.1
                 continue
 
             if want is None:
-                self._apply_mecanum(r, 0.0, 0.0, 0.0)
+                self._apply_mecanum(r, 0.0, 0.0, 0.0, dt=dt)
                 continue
 
             wdir = np.array([want[0] - pos2[0], want[1] - pos2[1]])
             dist = float(np.linalg.norm(wdir))
             if dist < 1e-3:
-                self._apply_mecanum(r, 0.0, 0.0, 0.0)
+                self._apply_mecanum(r, 0.0, 0.0, 0.0, dt=dt)
                 continue
             v_world = wdir / dist * speed
             c_, s_ = math.cos(-yaw), math.sin(-yaw)
@@ -1033,11 +1218,18 @@ class MjMatch:
             ang_err = math.atan2(wdir[1], wdir[0]) - yaw
             ang_err = (ang_err + math.pi) % (2 * math.pi) - math.pi
             wz = float(np.clip(0.8 * ang_err, -0.8, 0.8))
-            self._apply_mecanum(r, float(v_body[0]), float(v_body[1]), wz)
+            self._apply_mecanum(r, float(v_body[0]), float(v_body[1]), wz,
+                               dt=dt)
 
-            # 收球
-            if not r.carried and dist < 0.35 and len(r.carried) < nav_cfg.control_limit:
-                self._pickup(r, want)
+            # 收球：只在车头口内（与比赛执行器同一套）
+            if (not r.carried and dist < 0.40
+                    and len(r.carried) < nav_cfg.control_limit):
+                yaw_f = r.plane_yaw if r.plane_yaw_init else yaw
+                dx, dy = want[0] - pos2[0], want[1] - pos2[1]
+                bx = math.cos(yaw_f) * dx + math.sin(yaw_f) * dy
+                by = -math.sin(yaw_f) * dx + math.cos(yaw_f) * dy
+                if 0.12 <= bx <= 0.38 and abs(by) <= 0.14:
+                    self._pickup(r, want)
 
             # 卡住检测 → 重规划
             adr = self._qvel_adr(r.body)
@@ -1087,6 +1279,8 @@ class MjMatch:
                 rec["carried"] = True
                 r.carried.append(bid)
                 self.set_ball_active(bid, False)
+                self.set_ball_visible(bid, True)
+                self._pin_carried_ball(r, bid, len(r.carried) - 1)
                 return
 
     def _shoot(self, r: MjRobot, cell_c: np.ndarray) -> bool:
@@ -1156,12 +1350,44 @@ class MjMatch:
 
         停放的球是悬在场地外上方的，画面上就是"一堆球飘在天上"——用户看到的
         "球满天飞"有一部分就是它们。停放期间隐藏，释放时恢复原色。
+        携带球应保持可见（车顶料仓）。
         """
         for k, g in enumerate(self._ball_geoms.get(bid, ())):
             rgba = self._ball_rgba[bid][k].copy()
             if not visible:
                 rgba[3] = 0.0
             self.model.geom_rgba[g] = rgba
+
+    # 车顶料仓 2×2（机体系：+x 前，+y 左），抬高看得见
+    _HOPPER_XY = (
+        (-0.02, -0.07),
+        (-0.02,  0.07),
+        ( 0.10, -0.07),
+        ( 0.10,  0.07),
+    )
+    _HOPPER_Z = 0.34
+
+    def _pin_carried_ball(self, r: MjRobot, bid: int, slot: int) -> None:
+        """把携带球钉在车顶料仓；关碰撞后仍要每帧钉住，否则重力会拽下去。"""
+        qa = self._qpos_adr(r.body)
+        # 用 qpos 平面位姿，避免 xpos 滞后一帧造成球抖
+        x = float(self.data.qpos[qa])
+        y = float(self.data.qpos[qa + 1])
+        yaw = r.plane_yaw if r.plane_yaw_init else self._yaw_from_qpos(r)
+        bx, by = self._HOPPER_XY[int(slot) % 4]
+        c, s = math.cos(yaw), math.sin(yaw)
+        bqa = self._qpos_adr(bid)
+        self.data.qpos[bqa] = x + c * bx - s * by
+        self.data.qpos[bqa + 1] = y + s * bx + c * by
+        self.data.qpos[bqa + 2] = self._HOPPER_Z
+        self.data.qpos[bqa + 3:bqa + 7] = [1.0, 0.0, 0.0, 0.0]
+        bva = self._qvel_adr(bid)
+        self.data.qvel[bva:bva + 6] = 0.0
+
+    def _pin_all_carried(self) -> None:
+        for r in self.robots.values():
+            for i, bid in enumerate(r.carried):
+                self._pin_carried_ball(r, bid, i)
 
     def _qpos_adr(self, body: int) -> int:
         adr = self._qadr.get(body)
@@ -1180,25 +1406,66 @@ class MjMatch:
             self.controller(dt)
         elif not self.with_robots:
             self._drive_logic(dt)
-        # 运动学携带：把球贴到机器人上方
-        for r in self.robots.values():
-            for i, bid in enumerate(r.carried):
-                p = self.data.xpos[r.body]
-                # 携带的球放在车体**后方**的料仓里（放在前面会顶住发射器飞轮）
-                yaw_c = self._yaw(r.body)
-                bx = -0.16 - 0.06 * (i % 2)
-                by = (i // 2 - 0.5) * 0.10
-                self.data.qpos[self._qpos_adr(bid): self._qpos_adr(bid) + 3] = [
-                    p[0] + math.cos(yaw_c) * bx - math.sin(yaw_c) * by,
-                    p[1] + math.sin(yaw_c) * bx + math.cos(yaw_c) * by,
-                    p[2] + 0.22]
-                adr = self._qvel_adr(bid)
-                self.data.qvel[adr:adr + 6] = 0.0
+        # 运动学携带：钉在车顶（步进前 + 步进后再钉，抵消重力积分）
+        self._pin_all_carried()
         # HIVE 翻转状态机：运动学动画（不参与物理）
         # 两个 HIVE 各自独立跑**同一套实现**（各自按自己格内球数触发）
         for alliance in ("red", "blue"):
             self._update_hive_tipping(alliance, dt)
         mujoco.mj_step(self.model, self.data)
+        self._pin_all_carried()
+        # 步进后扶正；接触结果权重大于运动学指令，避免顶障碍时像空气墙弹
+        for r in self.robots.values():
+            va = self._qvel_adr(r.body)
+            wx_c = float(self.data.qvel[va + 0])
+            wy_c = float(self.data.qvel[va + 1])
+            yaw = r.plane_yaw if r.plane_yaw_init else self._yaw_from_qpos(r)
+            c, s = math.cos(yaw), math.sin(yaw)
+            wx_d = c * r.drv_vx - s * r.drv_vy
+            wy_d = s * r.drv_vx + c * r.drv_vy
+            self._stabilize_chassis(r, yaw=yaw)
+            # 同向：跟指令；顶撞：去掉被挡法向、保留切向（撞一下还能滑着开）
+            dot = wx_d * wx_c + wy_d * wy_c
+            cmd2 = wx_d * wx_d + wy_d * wy_d
+            if cmd2 < 1e-4:
+                # 指令停车：吃掉接触残留，避免原地慢速蠕动
+                creep = math.hypot(wx_c, wy_c)
+                if creep < 0.20:
+                    self.data.qvel[va + 0] = 0.0
+                    self.data.qvel[va + 1] = 0.0
+                    r.drv_vx = 0.0
+                    r.drv_vy = 0.0
+                else:
+                    self.data.qvel[va + 0] = wx_c * 0.35
+                    self.data.qvel[va + 1] = wy_c * 0.35
+            elif dot <= 0.0:
+                bx, by = wx_d - wx_c, wy_d - wy_c
+                bl = math.hypot(bx, by)
+                if bl > 1e-4:
+                    bx, by = bx / bl, by / bl
+                    vn = wx_d * bx + wy_d * by
+                    wx_s = wx_d - max(0.0, vn) * bx
+                    wy_s = wy_d - max(0.0, vn) * by
+                    self.data.qvel[va + 0] = 0.55 * wx_s + 0.45 * wx_c
+                    self.data.qvel[va + 1] = 0.55 * wy_s + 0.45 * wy_c
+                else:
+                    self.data.qvel[va + 0] = 0.25 * wx_d + 0.75 * wx_c
+                    self.data.qvel[va + 1] = 0.25 * wy_d + 0.75 * wy_c
+                # 同步滤波到滑行速度，避免继续往障碍里顶成低速挪
+                r.drv_vx = c * float(self.data.qvel[va]) + s * float(
+                    self.data.qvel[va + 1])
+                r.drv_vy = -s * float(self.data.qvel[va]) + c * float(
+                    self.data.qvel[va + 1])
+            else:
+                self.data.qvel[va + 0] = 0.45 * wx_d + 0.55 * wx_c
+                self.data.qvel[va + 1] = 0.45 * wy_d + 0.55 * wy_c
+            sp = math.hypot(float(self.data.qvel[va]),
+                            float(self.data.qvel[va + 1]))
+            if sp > self.DRV_V_MAX:
+                s = self.DRV_V_MAX / sp
+                self.data.qvel[va] *= s
+                self.data.qvel[va + 1] *= s
+
         self.time += dt
         self._volunteer_t += dt
         if self._volunteer_t >= 0.05:

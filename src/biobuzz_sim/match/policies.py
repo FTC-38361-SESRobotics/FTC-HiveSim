@@ -58,14 +58,19 @@ class ScriptedPolicy:
         self.claims = {bid: k for bid, k in self.claims.items()
                        if bid in live and k in self.my_keys and k in carried}
 
-        # 模式迟滞：两台都装满 → 进攻；都空 → 回农场
-        if self.mode == "farm" and all(c >= limit for c in carried.values()):
+        # 模式迟滞：任一台装满就进攻（别等双车齐装满才动）；都空 → 回农场
+        if self.mode == "farm" and any(c >= limit for c in carried.values()):
             self.mode = "attack"
         elif self.mode == "attack" and total == 0:
             self.mode = "farm"
-        if (obs.remaining < params.force_attack_remaining_s
-                or self.farm_t > params.farm_timeout_s) and total > 0:
+        # 有球就别磨蹭：8 s 农场超时或末段 → 进攻
+        if total > 0 and (obs.remaining < params.force_attack_remaining_s
+                          or self.farm_t > min(8.0, params.farm_timeout_s)):
             self.mode = "attack"
+        # 单车有球且另一台空闲：有球那台直接去投，别 hold 干等
+        if self.mode == "farm" and any(c > 0 for c in carried.values()):
+            if self.farm_t > 3.0:
+                self.mode = "attack"
         if self.mode == "farm":
             self.farm_t += dt
         else:
@@ -182,16 +187,18 @@ class ScriptedPolicy:
             if owner is not None and owner != robot.key:
                 continue
             d = (b.x - robot.x) ** 2 + (b.y - robot.y) ** 2
+            # 航道偏好：A/C 偏爱 +y 球，B/D 偏爱 −y，减少两车抢同一堆
+            lane = 1.0 if robot.key in ("A", "C") else -1.0
+            lane_pen = max(0.0, -lane * b.y) * 0.55
             if pick == "enemy_first":
-                # 离对手越近越优先（断粮），距离作为次序
                 de = min((math.hypot(b.x - ex, b.y - ey) for ex, ey in enemy_xy),
                          default=9.9)
-                key = de + 0.25 * math.sqrt(d)
+                key = de + 0.25 * math.sqrt(d) + lane_pen
             elif pick == "hive_side":
                 dh = math.hypot(b.x - hive_xy[0], b.y - hive_xy[1])
-                key = math.sqrt(d) * 0.5 + dh
+                key = math.sqrt(d) * 0.5 + dh + lane_pen
             else:
-                key = d
+                key = math.sqrt(d) + lane_pen
             if key < best_key:
                 best, best_key = b, key
         if best is not None:
@@ -234,18 +241,51 @@ class ScriptedPolicy:
 
 
 class ManualPolicy:
-    """预留玩家操控：外部把 Action 写进 `intents`，其余车保持 idle。"""
+    """玩家只开一台车（默认 A）；同联盟队友由 AI 策略继续驱动。"""
 
-    def __init__(self, keys):
+    # 典型 FTC 麦轮负载顶速约 1.5–2.0 m/s；手动给满行程
+    MAX_VX = 1.65
+    MAX_VY = 1.45
+    MAX_WZ = 2.0
+
+    def __init__(self, keys, drive_key: Optional[str] = None):
+        # keys 仅含玩家车；不要把队友塞进来（否则会 idle 掉）
         self.keys = tuple(keys)
+        self.drive_key = drive_key or (self.keys[0] if self.keys else "A")
+        if self.drive_key not in self.keys:
+            self.keys = (self.drive_key,)
         self.intents: Dict[str, Action] = {k: Action() for k in self.keys}
+        self.vx = 0.0
+        self.vy = 0.0
+        self.wz = 0.0
 
     def set(self, key: str, action: Action) -> None:
         if key in self.intents:
             self.intents[key] = action
 
+    def set_axes(self, vx: float = 0.0, vy: float = 0.0, wz: float = 0.0,
+                 key: Optional[str] = None) -> None:
+        """机体系摇杆：vx 前进、vy 左移、wz 逆时针。"""
+        k = key or self.drive_key
+        self.vx = float(max(-self.MAX_VX, min(self.MAX_VX, vx)))
+        self.vy = float(max(-self.MAX_VY, min(self.MAX_VY, vy)))
+        self.wz = float(max(-self.MAX_WZ, min(self.MAX_WZ, wz)))
+        if k in self.intents and abs(self.vx) + abs(self.vy) + abs(self.wz) > 1e-6:
+            cur = self.intents[k]
+            if cur.kind not in ("idle", "drive"):
+                self.intents[k] = Action("drive", vx=self.vx, vy=self.vy,
+                                         wz=self.wz)
+
     def act(self, obs: Observation) -> Dict[str, Action]:
-        return dict(self.intents)
+        # 100% 人手：永远输出 drive，不保留 collect/shoot 自动驾驶意图
+        out: Dict[str, Action] = {}
+        for k in self.keys:
+            if k == self.drive_key:
+                out[k] = Action("drive", vx=self.vx, vy=self.vy, wz=self.wz)
+                self.intents[k] = out[k]
+            else:
+                out[k] = self.intents.get(k) or Action()
+        return out
 
 
 class PhasePolicy:

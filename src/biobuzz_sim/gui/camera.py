@@ -5,6 +5,7 @@ from copy import deepcopy
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import mujoco
+import numpy as np
 
 # 键位 1–7 对应顺序
 PRESET_ORDER: Tuple[str, ...] = (
@@ -133,9 +134,37 @@ def apply_to_mjv(cam_obj: mujoco.MjvCamera, state: OrbitCam,
     cam_obj.lookat[:] = look
 
 
+def add_polyline(scene, points, rgba=(1.0, 0.85, 0.15, 0.95),
+                 width: float = 0.012) -> None:
+    """在 MjvScene 上追加折线（投篮预瞄等）。"""
+    if not points or len(points) < 2:
+        return
+    for i in range(len(points) - 1):
+        if scene.ngeom >= scene.maxgeom:
+            break
+        a = np.asarray(points[i], dtype=float)
+        b = np.asarray(points[i + 1], dtype=float)
+        geom = scene.geoms[scene.ngeom]
+        mujoco.mjv_initGeom(
+            geom,
+            mujoco.mjtGeom.mjGEOM_CAPSULE,
+            np.zeros(3),
+            np.zeros(3),
+            np.eye(3).flatten(),
+            np.asarray(rgba, dtype=float),
+        )
+        mujoco.mjv_connector(
+            geom, mujoco.mjtGeom.mjGEOM_CAPSULE, float(width), a, b)
+        scene.ngeom += 1
+
+
 def render_rgb(renderer, data, state: OrbitCam, world=None,
-               cam_obj: Optional[mujoco.MjvCamera] = None):
-    """统一渲染路径：MjvCamera → Renderer.render()。"""
+               cam_obj: Optional[mujoco.MjvCamera] = None,
+               overlays=None):
+    """统一渲染路径：MjvCamera → Renderer.render()。
+
+    overlays: 可选 callable(scene) 或折线点列 list[(x,y,z)]。
+    """
     c = cam_obj if cam_obj is not None else mujoco.MjvCamera()
     apply_to_mjv(c, state, world)
     renderer.update_scene(data, camera=c)
@@ -143,6 +172,14 @@ def render_rgb(renderer, data, state: OrbitCam, world=None,
         renderer.scene.flags[mujoco.mjtRndFlag.mjRND_CULL_FACE] = 0
     except Exception:  # noqa: BLE001
         pass
+    if overlays is not None:
+        try:
+            if callable(overlays):
+                overlays(renderer.scene)
+            else:
+                add_polyline(renderer.scene, overlays)
+        except Exception:  # noqa: BLE001
+            pass
     return renderer.render()
 
 
@@ -155,6 +192,9 @@ def letterbox_image(img, cw: int, ch: int):
     pil = Image.fromarray(img)
     iw, ih = pil.size
     cw, ch = max(1, int(cw)), max(1, int(ch))
+    # 画布刚好等于渲染分辨率时跳过缩放（60fps 热路径）
+    if cw == iw and ch == ih:
+        return pil, 0, 0
     scale = min(cw / iw, ch / ih)
     nw = max(1, int(round(iw * scale)))
     nh = max(1, int(round(ih * scale)))

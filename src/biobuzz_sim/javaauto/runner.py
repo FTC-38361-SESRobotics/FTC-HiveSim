@@ -477,7 +477,8 @@ class JavaMatch:
                 vx, wz = self._vx, self._wz
             else:
                 vx = wz = 0.0
-            w._apply_mecanum(rob, vx, 0.0, wz)
+            dt = float(w.model.opt.timestep)
+            w._apply_mecanum(rob, vx, 0.0, wz, dt=dt)
             self._apply_servos(w, key)
             self._maybe_fire_from_motor(w, key, rob)
 

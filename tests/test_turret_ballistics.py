@@ -1,0 +1,148 @@
+"""自动炮台弹道：可达校验、站位可走、拒投不可能位置、人手零散布。"""
+from __future__ import annotations
+
+import math
+
+import mujoco
+import numpy as np
+
+from biobuzz_sim.match.executor import solve_shot, speed_to_fly_rpm
+from biobuzz_sim.match.runner import MatchRunner
+
+
+def test_solve_shot_rejects_impossible():
+    assert solve_shot(dh=0.20, h=1.40) is None
+    assert solve_shot(dh=0.50, h=0.90) is None  # 低于 SHOT_DH_MIN
+
+
+def test_solve_shot_reachable():
+    pitch, speed = solve_shot(dh=1.35, h=0.90)
+    assert 54.0 <= math.degrees(pitch) <= 70.0
+    assert 3.2 <= speed <= 11.0
+    assert 90.0 <= speed_to_fly_rpm(speed) <= 450.0
+
+
+def test_solve_shot_from_various_ranges():
+    for dh in (0.85, 1.1, 1.4, 2.0, 2.5):
+        sol = solve_shot(dh=dh, h=0.90)
+        assert sol is not None, dh
+        assert math.degrees(sol[0]) >= 54.0, (dh, math.degrees(sol[0]))
+
+
+def test_stance_reachable_and_free():
+    rng = MatchRunner(seed=5, visuals=False, field_collision=True)
+    try:
+        obs = rng.observe()
+        for al in ("red", "blue"):
+            mouth = obs.hives[al].mouth_xy
+            for st in obs.hives[al].stances:
+                d = math.hypot(st[0] - mouth[0], st[1] - mouth[1])
+                assert 0.85 <= d <= 1.45, (al, st, mouth, d)
+                assert rng.world.occ.free(st[0], st[1]), (al, st)
+    finally:
+        rng.close()
+
+
+def test_ai_actually_fires_in_auto():
+    rng = MatchRunner(seed=1, visuals=False, field_collision=True)
+    try:
+        ts = float(rng.world.model.opt.timestep)
+        for _ in range(int(18.0 / ts)):
+            rng.step(ts)
+        total = sum(ex.shots for ex in rng.executors.values())
+        assert total >= 2, {k: rng.executors[k].shots for k in rng.executors}
+    finally:
+        rng.close()
+
+
+def test_turret_rejects_bad_side_angle():
+    """侧后方不可能进格的位置：ok 必须为 0，禁止出手。"""
+    rng = MatchRunner(seed=5, visuals=False, field_collision=False,
+                      human_alliance="red")
+    try:
+        w = rng.world
+        r = w.robots["A"]
+        ex = rng.executors["A"]
+        aim = ex._aim_point()
+        qa = w._qpos_adr(r.body)
+        w.data.qpos[qa] = float(aim[0]) + 1.2
+        w.data.qpos[qa + 1] = float(aim[1]) + 0.15
+        w.data.qpos[qa + 2] = 0.16
+        r.plane_yaw = 0.0
+        r.plane_yaw_init = True
+        mujoco.mj_forward(w.model, w.data)
+        sol = ex.compute_turret()
+        assert sol["ok"] < 0.5
+        assert ex._fire_one() is False
+    finally:
+        rng.close()
+
+
+def test_turret_arc_reaches_near_aim():
+    rng = MatchRunner(seed=5, visuals=False, field_collision=False,
+                      human_alliance="red")
+    try:
+        w = rng.world
+        r = w.robots["A"]
+        ex = rng.executors["A"]
+        assert r.carried
+        st = rng.observe().hives["red"].stances[0]
+        aim = ex._aim_point()
+        qa = w._qpos_adr(r.body)
+        w.data.qpos[qa] = st[0]
+        w.data.qpos[qa + 1] = st[1]
+        w.data.qpos[qa + 2] = 0.16
+        yaw = math.atan2(aim[1] - st[1], aim[0] - st[0])
+        half = 0.5 * yaw
+        w.data.qpos[qa + 3:qa + 7] = [math.cos(half), 0.0, 0.0, math.sin(half)]
+        r.plane_yaw = yaw
+        r.plane_yaw_init = True
+        mujoco.mj_forward(w.model, w.data)
+        sol = ex.compute_turret()
+        assert sol["ok"] > 0.5, sol
+        assert abs(sol["err_deg"]) < 5.0
+        assert float(sol.get("miss", 99)) < 0.16
+        near = min(math.hypot(p[0] - aim[0], p[1] - aim[1])
+                   + abs(p[2] - aim[2]) * 0.5 for p in ex.turret_arc)
+        assert near < 0.22, near
+    finally:
+        rng.close()
+
+
+def test_human_fire_zero_scatter_stable():
+    rng = MatchRunner(seed=5, visuals=False, field_collision=False,
+                      human_alliance="red")
+    try:
+        w = rng.world
+        r = w.robots["A"]
+        ex = rng.executors["A"]
+        ex.human_locked = True
+        st = rng.observe().hives["red"].stances[0]
+        aim = ex._aim_point()
+        qa = w._qpos_adr(r.body)
+        w.data.qpos[qa] = st[0]
+        w.data.qpos[qa + 1] = st[1]
+        w.data.qpos[qa + 2] = 0.16
+        yaw = math.atan2(aim[1] - st[1], aim[0] - st[0])
+        half = 0.5 * yaw
+        w.data.qpos[qa + 3:qa + 7] = [math.cos(half), 0.0, 0.0, math.sin(half)]
+        r.plane_yaw = yaw
+        r.plane_yaw_init = True
+        mujoco.mj_forward(w.model, w.data)
+        vels = []
+        for _ in range(5):
+            if not r.carried:
+                for bid, rec in w.elements.items():
+                    if not rec["carried"] and not rec["disabled"]:
+                        rec["carried"] = True
+                        r.carried.append(bid)
+                        w.set_ball_active(bid, False)
+                        break
+            fired = r.carried[0]
+            assert ex._fire_one()
+            va = w._qvel_adr(fired)
+            vels.append(w.data.qvel[va:va + 3].copy())
+        for i in range(1, len(vels)):
+            assert np.allclose(vels[0], vels[i], atol=1e-9)
+    finally:
+        rng.close()

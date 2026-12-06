@@ -55,9 +55,9 @@ class MatchRunner:
                 "blue": ScriptedPolicy("blue", self.rng),
             }
             if human_alliance in ("red", "blue"):
-                self.manual = ManualPolicy(("A", "B") if human_alliance == "red"
-                                           else ("C", "D"))
-                policies[human_alliance] = self.manual
+                # 只接管一台；队友仍走同联盟 AI
+                self.manual = ManualPolicy(
+                    ("A",) if human_alliance == "red" else ("C",))
         self.policies = policies
         self.world.controller = self._control
 
@@ -71,16 +71,39 @@ class MatchRunner:
         self.final: Optional[dict] = None
 
     # -----------------------------------------------------------------
+    def _freeze_robots(self) -> None:
+        """换场：硬刹 —— 清动作、滤波速度、平面速度。"""
+        for ex in self.executors.values():
+            ex.human_locked = False
+            ex.manual_intake = None
+            ex.set_action(Action())
+            ex.speed = 0.0
+            ex.path = []
+            ex.goal = None
+            r = ex.robot
+            r.drv_vx = r.drv_vy = r.drv_wz = 0.0
+            va = self.world._qvel_adr(r.body)
+            self.world.data.qvel[va:va + 6] = 0.0
+            self.world._stabilize_chassis(r, hard=True)
+        self.world.data.xfrc_applied[:] = 0.0
+
     def _control(self, dt: float) -> None:
         if self.finished:
             return
         if self.clock.phase == "TRANSITION":
-            # 换场 8 s（手册 §10）：机器人静止，策略不下发、驱动力清零。
-            for ex in self.executors.values():
-                ex.set_action(Action())
-            self.world.data.xfrc_applied[:] = 0.0
+            # 换场 8 s（手册 §10）：机器人必须静止
+            self._freeze_robots()
             return
         self._policy_accum += dt
+        # 仅 TELEOP 允许手动；AUTO 交回 AI（清 human_locked，避免勾了人机就整场站桩）
+        human_active = (self.manual is not None
+                        and self.clock.phase == "TELEOP")
+        human_keys = set(self.manual.keys) if human_active else set()
+        if not human_active:
+            for ex in self.executors.values():
+                if ex.human_locked:
+                    ex.human_locked = False
+                    ex.manual_intake = None
         if self._policy_accum >= POLICY_DT - 1e-9:
             self._policy_accum -= POLICY_DT
             obs = self.observe()
@@ -90,16 +113,32 @@ class MatchRunner:
                 if policy is None:
                     continue
                 for key, action in policy.act(obs).items():
+                    if key in human_keys:
+                        continue          # 玩家车留给 manual
                     if key in self.executors:
                         self.executors[key].set_action(action)
             self._check_fouls()
+        # 手动开车按物理步刷新，不等 5 Hz 策略节拍
+        if human_active:
+            obs = self.obs
+            if obs is None:
+                obs = self.observe()
+                self.obs = obs
+            for key, action in self.manual.act(obs).items():
+                if key in self.executors:
+                    self.executors[key].set_action(action)
         for ex in self.executors.values():
             ex.update(dt)
 
     # -----------------------------------------------------------------
     def step(self, dt: float) -> None:
         self.world.step(dt)
+        # 换场：步进后可能因接触残留速度，再硬刹一次
+        if self.clock.phase == "TRANSITION":
+            self._freeze_robots()
         self.clock.update(dt)
+        if self.clock.phase == "TRANSITION":
+            self._freeze_robots()
         self._check_tips()
         if not self._auto_scored and self.clock.t >= rules.AUTO_S:
             self._score_auto()
@@ -114,12 +153,14 @@ class MatchRunner:
         ts = float(self.world.model.opt.timestep)
         self._accum += float(wall_dt)
         n = int(self._accum / ts)
+        if n <= 0:
+            return
         if n > MAX_SUBSTEPS:
             n = MAX_SUBSTEPS
             self._accum = 0.0
         else:
             self._accum -= n * ts
-        for _ in range(max(1, n)):
+        for _ in range(n):
             if self.finished:
                 break
             self.step(ts)

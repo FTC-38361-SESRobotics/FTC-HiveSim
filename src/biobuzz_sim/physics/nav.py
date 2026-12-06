@@ -80,16 +80,15 @@ class OccupancyMap:
         vp = root / "assets" / "field" / "collision_voxel.json"
         # 优先用体素碰撞（460 个盒子，含 A 型框架腿）；旧的 collision_parts.json
         # 会漏掉稀疏的框架腿，导致 A* 把路线规划到腿上、机器人顶住后反复倒车。
+        from biobuzz_sim.physics.field_collision import (
+            aframe_leg_boxes, voxel_blocks_robot,
+        )
+
         used_voxel = False
         if parts_path is None and vp.is_file():
             for e in json.loads(vp.read_text(encoding="utf-8")):
-                if e.get("cat") == "perimeter":
-                    continue          # 见 mj_match：错位的幽灵墙
-                # 只把「会挡住车」的体素标进地图：机器人高约 0.30 m；
-                # A 型框架横梁（z≈0.94/1.05）在车顶上方，不应堵住导航。
-                lo = e["pos"][2] - e["half"][2]
-                hi = e["pos"][2] + e["half"][2]
-                if hi < 0.0 or lo > 0.32:
+                # 与物理碰撞同一套过滤：幽灵墙 + HIVE 下长条矮盒
+                if not voxel_blocks_robot(e):
                     continue
                 self._mark_box(e["pos"][0], e["pos"][1], e["half"][0], e["half"][1])
             used_voxel = True
@@ -100,17 +99,43 @@ class OccupancyMap:
                 qx, qy, qz, qw = e["quat"]
                 yaw = math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz))
                 self._mark_box(e["pos"][0], e["pos"][1], e["half"][0], e["half"][1], yaw)
-        # HIVE 中央立柱（两根）
-        for sx in (-1, 1):
-            self._mark_disc(sx * 0.32385, 0.0, 0.10)
-        # 场边（墙内表面）
-        m = int(math.ceil(self.robot_r / self.cell))
-        self.blocked[:m, :] = True
-        self.blocked[-m:, :] = True
-        self.blocked[:, :m] = True
-        self.blocked[:, -m:] = True
+        # 导航：四角腿 + 斜腿中低段（z≤0.55），不标高空横杆
+        from biobuzz_sim.physics.field_collision import (
+            AFRAME_FEET, AFRAME_LEG_HALF, aframe_leg_boxes,
+        )
+        lh, lw = AFRAME_LEG_HALF[0], AFRAME_LEG_HALF[1]
+        for fx, fy in AFRAME_FEET:
+            self._mark_box(fx, fy, lh + 0.02, lw + 0.02)
+        for (px, py, pz), (hx, hy, _hz) in aframe_leg_boxes():
+            if float(pz) > 0.55:
+                continue
+            if abs(px) < 0.22 and abs(py) < 0.18:
+                continue
+            self._mark_box(px, py, min(hx, 0.06), min(hy, 0.06))
+        # 只标最外一圈墙；膨胀一次就留出车半径。
+        # 先标一整圈 robot_r 再膨胀会变成两倍内缩，投球位被挤到墙根。
+        self.blocked[0, :] = True
+        self.blocked[-1, :] = True
+        self.blocked[:, 0] = True
+        self.blocked[:, -1] = True
         # 膨胀：机器人半径
         self._inflate()
+        # 硬开 A 架正下方地板通道
+        self._clear_under_hive_lane()
+
+    def _clear_under_hive_lane(self) -> None:
+        """场心地板可穿行：清 |x|<0.36、|y|<0.24，保留贴脚格。"""
+        from biobuzz_sim.physics.field_collision import AFRAME_FEET
+        for i in range(self.n):
+            for j in range(self.n):
+                x, y = self.to_world(i, j)
+                if abs(x) > 0.36 or abs(y) > 0.24:
+                    continue
+                near_foot = any(
+                    (x - fx) ** 2 + (y - fy) ** 2 < 0.12 ** 2
+                    for fx, fy in AFRAME_FEET)
+                if not near_foot:
+                    self.blocked[i, j] = False
 
     def _inflate(self):
         r = int(math.ceil(self.robot_r / self.cell))
