@@ -6,6 +6,7 @@ public class ServoImpl implements Servo {
     private final String name;
     private final int index;
     private double position = 0.5;
+    private Direction direction = Direction.FORWARD;
 
     public ServoImpl(String name, int index) {
         this.name = name;
@@ -14,9 +15,13 @@ public class ServoImpl implements Servo {
 
     @Override
     public void setPosition(double p) {
+        if (Double.isNaN(p)) {
+            p = 0.5;
+        }
         this.position = Math.max(0.0, Math.min(1.0, p));
-        if (index < MotorBus.servo.length) {
-            MotorBus.servo[index] = this.position;
+        double out = (direction == Direction.REVERSE) ? (1.0 - this.position) : this.position;
+        if (index >= 0 && index < MotorBus.servo.length) {
+            MotorBus.servo[index] = out;
         }
     }
 
@@ -26,10 +31,14 @@ public class ServoImpl implements Servo {
     }
 
     @Override
-    public void setDirection(Direction d) { /* 忽略 */ }
+    public void setDirection(Direction d) {
+        if (d != null) {
+            this.direction = d;
+        }
+    }
 
     @Override
-    public Direction getDirection() { return Direction.FORWARD; }
+    public Direction getDirection() { return direction; }
 
     @Override
     public String getDeviceName() { return name; }

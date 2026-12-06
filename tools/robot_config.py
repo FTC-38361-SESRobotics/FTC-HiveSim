@@ -93,14 +93,23 @@ class ConfigError(Exception):
 
 
 def _load(path: Path):
-    text = path.read_text(encoding="utf-8")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ConfigError([f"无法读取 {path}: {exc}"]) from exc
     if path.suffix.lower() in (".yaml", ".yml"):
         try:
             import yaml
-        except ImportError:                      # pragma: no cover
-            raise ConfigError(["未安装 PyYAML，请改用 .json"])
-        return yaml.safe_load(text)
-    return json.loads(text)
+        except ImportError as exc:                      # pragma: no cover
+            raise ConfigError(["未安装 PyYAML，请改用 .json"]) from exc
+        try:
+            return yaml.safe_load(text)
+        except Exception as exc:                        # noqa: BLE001
+            raise ConfigError([f"YAML 解析失败: {exc}"]) from exc
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ConfigError([f"JSON 解析失败: {exc}"]) from exc
 
 
 def _short_class(fqcn: str) -> str:
@@ -114,6 +123,7 @@ def validate(cfg) -> List[str]:
         return ["配置必须是对象"]
 
     used: Dict[str, str] = {}
+    used_names: Dict[str, str] = {}
     for section in SECTIONS:
         items = cfg.get(section) or {}
         if not isinstance(items, dict):
@@ -121,6 +131,10 @@ def validate(cfg) -> List[str]:
             continue
         for name, spec in items.items():
             where = f"{section}.{name}"
+            if name in used_names:
+                issues.append(f"{where}: 设备名 {name!r} 与 {used_names[name]} 重名")
+            else:
+                used_names[name] = where
             if not isinstance(spec, dict):
                 issues.append(f"{where}: 必须是对象")
                 continue
@@ -214,13 +228,6 @@ def cross_check(cfg, java_path: Path) -> List[str]:
             want = _CLASS_TO_SECTION.get(cls)
             if want is None:
                 continue                     # 不认识的类不判
-            # DcMotor 也能当 CRServo 的控制器，所以 motors 段允许被
-            # Servo/CRServo 类引用；反过来（servos 段被当 DcMotor 用）是错的。
-            # 2026-12-04 修：原写法把方向搞反了，导致
-            # hardwareMap.get(Servo.class, "leftFront")（把电机当舵机）
-            # 漏检。
-            if cls in ("DcMotor", "DcMotorEx") and section == "servos":
-                continue
             if want != section:
                 issues.append(f"Java: \"{name}\" 被当作 {cls} 使用，"
                               f"但配置里放在 {section} 段")

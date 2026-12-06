@@ -57,11 +57,11 @@ def find_jdk() -> Optional[Path]:
 def compile_program(java: Path, shim_classes: Path,
                     out_dir: Path) -> Tuple[bool, str]:
     """用 shim 编译用户程序。**必须 -encoding UTF-8**（中文注释会炸）。"""
-    from biobuzz_sim.javaauto.env import find_jdk
+    from biobuzz_sim.javaauto.env import find_jdk, javac_executable
     jdk = find_jdk()
     if jdk is None:
         return False, "找不到 JDK，请先运行 tools/env_check_java.py"
-    javac = jdk / "bin" / "javac.exe"
+    javac = javac_executable(jdk)
     r = subprocess.run(
         [str(javac), "-encoding", "UTF-8", "-cp", str(shim_classes),
          "-d", str(out_dir), str(java)],
@@ -70,11 +70,11 @@ def compile_program(java: Path, shim_classes: Path,
 
 
 def build_shim(out_dir: Path) -> Tuple[bool, str]:
-    from biobuzz_sim.javaauto.env import find_jdk
+    from biobuzz_sim.javaauto.env import find_jdk, javac_executable
     jdk = find_jdk()
     if jdk is None:
         return False, "找不到 JDK"
-    javac = jdk / "bin" / "javac.exe"
+    javac = javac_executable(jdk)
     srcs = [str(p) for p in SHIM_SRC.rglob("*.java")]
     r = subprocess.run(
         [str(javac), "-encoding", "UTF-8", "-d", str(out_dir), *srcs],
@@ -87,6 +87,8 @@ def main(argv=None) -> int:
     ap.add_argument("java", help="用户上传的 .java 文件")
     ap.add_argument("--config", required=True, help="端口映射 yaml")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--alliance", choices=("red", "blue"), default=None,
+                    help="联盟（默认按端口映射自动识别，缺省 red）")
     ap.add_argument("--json", default=None, help="结果写入这个文件")
     ap.add_argument("--keep", action="store_true", help="保留临时目录")
     ap.add_argument("--mode", choices=("auto-only", "auto_only", "full"),
@@ -132,11 +134,14 @@ def main(argv=None) -> int:
         main_cls = _guess_class(java_path)
         print(f"   主类：{main_cls}  mode={mode}")
 
+        alliance = args.alliance or _detect_alliance(cfg)
         result = _run_match(cfg, args.seed, tmp, classes, main_cls,
-                            java_path, wall, mode=mode)
+                            java_path, wall, mode=mode, alliance=alliance)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         if args.json:
-            Path(args.json).write_text(
+            out_path = Path(args.json)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(
                 json.dumps(result, ensure_ascii=False, indent=2),
                 encoding="utf-8")
         return 0 if result.get("ok") else 1
@@ -145,10 +150,27 @@ def main(argv=None) -> int:
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _detect_alliance(cfg: dict) -> str:
+    """从端口映射自动识别联盟（C/D 车 → blue，否则 red）。"""
+    from biobuzz_sim.javaauto.runner import car_key_from_sim
+    for section in ("motors", "servos", "sensors"):
+        for spec in (cfg.get(section) or {}).values():
+            if not isinstance(spec, dict):
+                continue
+            car = car_key_from_sim(str(spec.get("sim", "")))
+            if car in ("C", "D"):
+                return "blue"
+            if car in ("A", "B"):
+                return "red"
+    return "red"
+
+
 def _guess_class(java: Path) -> str:
-    """从源码里找 package 与 class 名。"""
+    """从源码里找 package 与 class 名（先剥注释，避免命中注释里的 class 词）。"""
     import re
     text = java.read_text(encoding="utf-8", errors="replace")
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"//[^\n]*", "", text)
     pkg = re.search(r"^\s*package\s+([\w.]+)\s*;", text, re.M)
     cls = re.search(r"(?:public\s+)?class\s+(\w+)", text)
     name = cls.group(1) if cls else java.stem
@@ -156,11 +178,13 @@ def _guess_class(java: Path) -> str:
 
 
 def _run_match(cfg, seed, tmp, classes, main_cls, main_java=None,
-               wall_budget=180.0, mode: str = "auto_only") -> dict:
+               wall_budget=180.0, mode: str = "auto_only",
+               alliance: str = "red") -> dict:
     """主循环：MuJoCo 步进 ↔ Java 步进；full 模式再跑 TELEOP AI。"""
     from biobuzz_sim.javaauto.runner import JavaMatch
 
-    match = JavaMatch(cfg, seed, main_cls, tmp / "bus", classes)
+    match = JavaMatch(cfg, seed, main_cls, tmp / "bus", classes,
+                      alliance=alliance)
     info = match.run(wall_budget=wall_budget, mode=mode)
     proc = match.proc
     out = getattr(match, "java_stdout", "") or ""
@@ -174,20 +198,27 @@ def _run_match(cfg, seed, tmp, classes, main_cls, main_java=None,
     if info.get("timed_out"):
         ok = False
     trace = info.get("trace") or []
-    # 用**轨迹上的最大位移**而不是首尾差：程序可能在两次采样之间就跑完
-    # 并撞墙停下，首尾差会低估（2026-12-05 踩到）。
+    # 按车分别算各自轨迹上的最大位移（双车时不能拿 B 车坐标减去 A 车起点）
     moved = 0.0
     if len(trace) >= 2:
         import math as _m
-        xs = [(t["x"], t["y"]) for t in trace if "x" in t]
-        if xs:
-            x0, y0 = xs[0]
-            moved = max(_m.hypot(x - x0, y - y0) for x, y in xs)
+        by_key: Dict[str, List[Tuple[float, float]]] = {}
+        for t in trace:
+            if "x" in t and "y" in t:
+                by_key.setdefault(str(t.get("key", "")), []).append((t["x"], t["y"]))
+        for pts in by_key.values():
+            if len(pts) >= 2:
+                x0, y0 = pts[0]
+                moved = max(moved, max(_m.hypot(x - x0, y - y0) for x, y in pts))
     auto = info.get("auto")
     if isinstance(auto, dict):
         auto = dict(auto)
-        auto["file"] = str(Path(main_java).resolve())
-        auto["program"] = Path(main_java).stem
+        if main_java is not None:
+            auto["file"] = str(Path(main_java).resolve())
+            auto["program"] = Path(main_java).stem
+        else:
+            auto["file"] = ""
+            auto["program"] = main_cls
         auto["mode"] = mode
         auto["language"] = "java"
         auto["source_class"] = main_cls
