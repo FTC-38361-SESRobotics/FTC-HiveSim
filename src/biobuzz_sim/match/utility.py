@@ -181,7 +181,7 @@ def score_action(obs: Observation, robot: RobotObs, action: Action,
         return _score_flower(obs, robot, action, p)
     if action.kind == "garden":
         return _score_garden(obs, robot, action, p)
-    if action.kind == "goto" and threat.level >= 3:
+    if action.kind == "goto" and action.target is not None and threat.level >= 3:
         # goto 也可能是在封锁站位，按 block 估一次，取高的
         base = _score_misc(robot, action, p)
         blk = _score_block(obs, robot, action.target, threat, p)
@@ -203,19 +203,27 @@ def candidates(obs: Observation, robot: RobotObs,
         if stance is not None and robot.carried > 0:
             out.append(Action("shoot", target=stance, hive=robot.alliance))
 
-    # 最近的自己球 + 一颗值得抢的球
-    mine = sorted(obs.balls,
-                  key=lambda b: _dist((robot.x, robot.y), (b.x, b.y)))
-    for ball in mine[:2]:
-        d = _dist((robot.x, robot.y), (ball.x, ball.y))
-        if d <= p.max_chase_m:
-            out.append(Action("collect", ball=ball.id))
+    # 满仓时不再生成 collect 候选，避免打断 hold/shoot；且排除 G408 对手 NECTAR 与未解锁 NECTAR
+    if robot.carried < rules.CONTROL_LIMIT:
+        own_nectar = f"NECTAR_{robot.alliance}"
+        unlocked = obs.remaining <= rules.NECTAR_UNLOCK_REMAINING_S
+        legal_balls = [
+            b for b in obs.balls
+            if not b.kind.startswith("NECTAR_")
+            or (b.kind == own_nectar and unlocked)
+        ]
+        mine = sorted(legal_balls,
+                      key=lambda b: _dist((robot.x, robot.y), (b.x, b.y)))
+        for ball in mine[:2]:
+            d = _dist((robot.x, robot.y), (ball.x, ball.y))
+            if d <= p.max_chase_m:
+                out.append(Action("collect", ball=ball.id))
 
-    poach = poach_ball(obs, enemy_of(robot.alliance),
-                       [r for r in obs.robots.values()
-                        if r.alliance == robot.alliance])
-    if poach is not None:
-        out.append(Action("collect", ball=poach.id))
+        poach = poach_ball(obs, enemy_of(robot.alliance),
+                           [r for r in obs.robots.values()
+                            if r.alliance == robot.alliance])
+        if poach is not None:
+            out.append(Action("collect", ball=poach.id))
 
     target = block_target(obs, enemy_of(robot.alliance))
     if target is not None and threat.level >= 3:
@@ -250,6 +258,7 @@ def choose_actions(obs: Observation, my_keys: Tuple[str, ...],
         scored[key] = options
 
     chosen: dict = {}
+    picked_opts: dict = {}
     used_balls: set = set()
     used_targets: List[Tuple[float, float]] = []
     order = sorted(scored, key=lambda k: -(scored[k][0].utility if scored[k] else 0))
@@ -271,9 +280,10 @@ def choose_actions(obs: Observation, my_keys: Tuple[str, ...],
             # 所有选项都跟队友冲突 → 宁可空转，也不要两车抢同一颗球
             pick = Option(Action(), -1.0, 0.0, "无冲突选项")
         chosen[key] = pick.action
+        picked_opts[key] = pick
         if pick.action.ball is not None:
             used_balls.add(pick.action.ball)
         if pick.action.target is not None:
             used_targets.append(pick.action.target)
 
-    return chosen, {k: v[0] for k, v in scored.items() if v}
+    return chosen, picked_opts

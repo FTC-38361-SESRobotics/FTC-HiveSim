@@ -114,27 +114,32 @@ public final class SharedBus {
     public void commit(double[] motors, double[] servos, boolean finished)
             throws InterruptedException {
         cmd.order(ByteOrder.LITTLE_ENDIAN);
-        int off = 0;
-        cmd.putInt(off, MAGIC); off += 4;
-        cmd.putInt(off, ++seq); off += 4;
+        // 先记录当前 tick，再写完整个载荷，最后发布 seq：
+        // 避免 Python 在 seq 更新瞬间读到旧/半写的 motors/servos/flags，
+        // 也避免 t0 在 seq 写入之后才采样导致漏步。
+        int t0 = tick();
+        int nextSeq = ++seq;
+        int off = 8;
         cmd.putInt(off, motors.length); off += 4;
         for (double m : motors) { cmd.putDouble(off, m); off += 8; }
         cmd.putInt(off, servos.length); off += 4;
         for (double s : servos) { cmd.putDouble(off, s); off += 8; }
         cmd.putInt(off, finished ? FLAG_FINISHED : 0);
+        cmd.putInt(0, MAGIC);
+        cmd.putInt(4, nextSeq);
 
-        waitNextTick();
+        waitNextTick(t0);
     }
 
     /**
      * 阻塞直到模拟器**消费掉我刚写的那条指令**。
-     *
-     * 用 seq 而不是 tick：只比 tick 会漏步 —— 如果模拟器在我读 t0 之前
-     * 就已经推进过一次，我会把那次当成自己的确认，时间线错位。
      */
     public void waitNextTick() throws InterruptedException {
+        waitNextTick(tick());
+    }
+
+    private void waitNextTick(int t0) throws InterruptedException {
         int mine = seq;
-        int t0 = tick();
         long deadline = System.nanoTime() + 5_000_000_000L;  // 5 s 超时保护
         // 两个条件任一满足就往下走：
         //   · 模拟器明确 ack 了我这条（acked >= mine）；

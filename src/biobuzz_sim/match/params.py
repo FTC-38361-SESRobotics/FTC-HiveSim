@@ -11,6 +11,7 @@ P0 的目的：把 `ScriptedPolicy` 里散落的硬编码阈值收成一份可�
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any, Dict, Tuple, Union
@@ -126,6 +127,9 @@ def _as_pair(value: Any, key: str, issues: list):
             and all(isinstance(v, (int, float)) and not isinstance(v, bool)
                     for v in value)):
         x, y = float(value[0]), float(value[1])
+        if not (math.isfinite(x) and math.isfinite(y)):
+            issues.append(f"{key}: 不能包含 NaN/Inf")
+            return None
         if abs(x) > _ROAM_LIMIT or abs(y) > _ROAM_LIMIT:
             issues.append(f"{key}: 超出场地范围 ±{_ROAM_LIMIT:g} m")
             return None

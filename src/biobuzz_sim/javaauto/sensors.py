@@ -69,17 +69,24 @@ class SensorReader:
         yaw = yaw_of(self.w.data.qpos, qa + 3)
         return np.array([float(p[0]), float(p[1])]), yaw
 
-    def _cast(self, origin: np.ndarray, direction: np.ndarray) -> float:
-        """沿 direction 做 raycast 到最近的碰撞体，返回米。"""
+    BUMPER_HALF = 0.2286       # 18 in 挡板半宽
+
+    def _cast(self, origin: np.ndarray, direction: np.ndarray,
+              bodyexclude: int = -1, offset: float = 0.0) -> float:
+        """沿 direction 做 raycast 到最近的碰撞体，返回米。
+
+        从车身中心发射并排除自身 body，再减去挡板偏移，避免贴墙时起点
+        穿出墙外导致射线打空返回 MAX_RANGE。
+        """
         import mujoco
-        pnt = np.array([origin[0], origin[1], 0.10])
-        vec = np.array([direction[0], direction[1], 0.0])
+        pnt = np.array([origin[0], origin[1], 0.10], dtype=float)
+        vec = np.array([direction[0], direction[1], 0.0], dtype=float)
         geomid = np.zeros(1, dtype=np.int32)
         dist = mujoco.mj_ray(self.w.model, self.w.data, pnt, vec,
-                             None, 1, -1, geomid)
+                             None, 1, int(bodyexclude), geomid)
         if dist < 0:
             return float(self.MAX_RANGE)
-        return float(min(dist, self.MAX_RANGE))
+        return float(max(0.0, min(dist - offset, self.MAX_RANGE)))
 
     # ------------------------------------------------------------ 主入口
     def read(self, sim_names: List[str]) -> List[float]:
@@ -97,10 +104,12 @@ class SensorReader:
             pos, yaw = self._pose(rob)
             fwd = np.array([math.cos(yaw), math.sin(yaw)])
             if kind == "distance":
-                out.append(self._cast(pos + 0.25 * fwd, fwd))
+                out.append(self._cast(pos, fwd, bodyexclude=rob.body,
+                                      offset=self.BUMPER_HALF))
             elif kind == "touch":
-                out.append(1.0 if self._cast(pos + 0.25 * fwd, fwd) < 0.06
-                           else 0.0)
+                d = self._cast(pos, fwd, bodyexclude=rob.body,
+                               offset=self.BUMPER_HALF)
+                out.append(1.0 if d < 0.06 else 0.0)
             elif kind == "color":
                 out.append(self._color_near(pos, fwd))
             elif kind == "imu":
@@ -119,6 +128,9 @@ class SensorReader:
             if rec.get("carried") or rec.get("disabled"):
                 continue
             p = self.w.data.xpos[bid]
+            # 只看地面/低位球，忽略 HIVE 上方（z > 0.35 m）的球
+            if float(p[2]) > 0.35:
+                continue
             d = math.hypot(float(p[0]) - probe[0], float(p[1]) - probe[1])
             if d < bd:
                 best, bd = rec["kind"], d

@@ -2,6 +2,7 @@ package com.qualcomm.robotcore.eventloop.opmode;
 
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.MotorBus;
+import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.SharedBus;
 
 /**
@@ -36,9 +37,11 @@ public abstract class LinearOpMode {
         this.bus = bus;
         this.motorCount = motorCount;
         this.servoCount = servoCount;
+        ElapsedTime.setDefaultBus(bus);
         MotorBus.ensure(motorCount);
         MotorBus.servo = new double[servoCount];
         MotorBus.reset();
+        syncFromBus();
     }
 
     /**
@@ -64,7 +67,7 @@ public abstract class LinearOpMode {
                 + " steps=" + steps + " t0=" + bus.simTime());
         }
         try {
-            for (int i = 0; i < steps && isSimActive(); i++) {
+            for (int i = 0; i < steps && opModeIsActive(); i++) {
                 stepOnce();
             }
         } catch (InterruptedException e) {
@@ -72,14 +75,29 @@ public abstract class LinearOpMode {
         }
     }
 
-    /** 把当前功率提交给模拟器并等它走下一步。 */
-    public void stepOnce() throws InterruptedException {
+    private void syncFromBus() {
         if (bus == null) return;
-        MotorBus.encoder = new double[motorCount];
-        for (int i = 0; i < motorCount; i++) {
+        int nMotor = Math.max(0, Math.min(motorCount, bus.stateMotorCount()));
+        if (MotorBus.encoder.length != motorCount) {
+            MotorBus.encoder = new double[motorCount];
+        }
+        for (int i = 0; i < nMotor; i++) {
             MotorBus.encoder[i] = bus.stateMotor(i);
         }
+        int nSensor = Math.max(0, bus.stateSensorCount());
+        if (MotorBus.sensor.length != nSensor) {
+            MotorBus.sensor = new double[nSensor];
+        }
+        for (int i = 0; i < nSensor; i++) {
+            MotorBus.sensor[i] = bus.stateSensor(i);
+        }
+    }
+
+    /** 把当前功率提交给模拟器并等它走下一步，随后同步最新编码器与传感器读数。 */
+    public void stepOnce() throws InterruptedException {
+        if (bus == null) return;
         bus.commit(MotorBus.power, MotorBus.servo, false);
+        syncFromBus();
     }
 
     private boolean isSimActive() {
@@ -114,7 +132,7 @@ public abstract class LinearOpMode {
     }
 
     public boolean isStopRequested() {
-        return !isSimActive();
+        return stopped || !isSimActive();
     }
 
     public void requestOpModeStop() {

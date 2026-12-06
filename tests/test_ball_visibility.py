@@ -83,20 +83,20 @@ def test_observation_sees_more_than_strict_free():
 
 
 def test_flower_balls_stay_hidden():
-    """花筒里的球必须仍然不可见（它们周围一整片都是障碍）。"""
-    w = MjMatch(seed=0, visuals=False, field_collision=True, with_robots=True)
-    w.build()
+    """花筒里的球必须仍然不可见（observe() 按花筒体积过滤，不把花内球暴露给策略）。"""
+    from biobuzz_sim.match.runner import MatchRunner
+
+    r = MatchRunner(seed=0, visuals=False, field_collision=True)
     try:
-        hidden_flower = 0
-        for bid, rec in w.elements.items():
-            if rec["carried"] or rec["disabled"]:
-                continue
-            p = w.data.xpos[bid]
-            kind = rec["kind"]
-            z = float(w.data.xpos[bid][2])
-            if kind == "POLLEN" and z > 0.25:      # 花内 pollen 堆得高
-                if not w.occ.reach(float(p[0]), float(p[1]), 0.38):
-                    hidden_flower += 1
-        assert hidden_flower > 0
+        obs = r.observe()
+        visible_ids = {b.id for b in obs.balls}
+        flower_balls = [
+            bid for bid, rec in r.world.elements.items()
+            if (not rec["carried"] and not rec["disabled"]
+                and rec["kind"] == "POLLEN"
+                and float(r.world.data.xpos[bid][2]) > 0.25)
+        ]
+        assert len(flower_balls) > 0
+        assert all(bid not in visible_ids for bid in flower_balls)
     finally:
-        w.close()
+        r.close()

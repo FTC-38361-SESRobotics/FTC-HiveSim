@@ -20,6 +20,9 @@ public class HardwareMap {
     public static final Map<String, Integer> SERVO_INDEX = new HashMap<>();
     public static final Map<String, Integer> SENSOR_INDEX = new HashMap<>();
 
+    /** 同名设备复用同一实例，避免重复 get() 导致反转/功率状态分裂。 */
+    private final Map<String, Object> devices = new HashMap<>();
+
     @SuppressWarnings("unchecked")
     public <T> T get(Class<? extends T> clazz, String name) {
         String sim = PORTS.get(name);
@@ -29,27 +32,35 @@ public class HardwareMap {
                 + "  可用名字：" + PORTS.keySet());
         }
         String simple = clazz.getSimpleName();
+        String cacheKey = simple + ":" + name;
+        Object existing = devices.get(cacheKey);
+        if (existing != null) {
+            return (T) existing;
+        }
+        Object dev;
         if (simple.startsWith("DcMotor")) {
             Integer idx = MOTOR_INDEX.get(sim);
             if (idx == null) {
                 throw new IllegalArgumentException(
                     "\"" + name + "\" 映射到 " + sim + "，但它不是电机端口");
             }
-            return (T) new DcMotorImpl(name, idx);
-        }
-        if (simple.startsWith("Servo")) {
+            dev = new DcMotorImpl(name, idx);
+        } else if (simple.startsWith("Servo")) {
             Integer idx = SERVO_INDEX.get(sim);
             if (idx == null) {
                 throw new IllegalArgumentException(
                     "\"" + name + "\" 映射到 " + sim + "，但它不是舵机端口");
             }
-            return (T) new ServoImpl(name, idx);
+            dev = new ServoImpl(name, idx);
+        } else {
+            Integer idx = SENSOR_INDEX.get(sim);
+            if (idx == null) {
+                throw new IllegalArgumentException(
+                    "\"" + name + "\" 映射到 " + sim + "，但它不是传感器端口");
+            }
+            dev = new DistanceSensorImpl(name, idx);
         }
-        Integer idx = SENSOR_INDEX.get(sim);
-        if (idx == null) {
-            throw new IllegalArgumentException(
-                "\"" + name + "\" 映射到 " + sim + "，但它不是传感器端口");
-        }
-        return (T) new DistanceSensorImpl(name, idx);
+        devices.put(cacheKey, dev);
+        return (T) dev;
     }
 }

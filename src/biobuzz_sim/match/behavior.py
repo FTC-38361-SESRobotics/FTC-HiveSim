@@ -114,6 +114,6 @@ class BehaviorParams:
 def _yaml(text: str):
     try:
         import yaml
-    except ImportError:                            # pragma: no cover
-        raise ValueError("未安装 PyYAML")
+    except ImportError as exc:                     # pragma: no cover
+        raise ValueError("未安装 PyYAML") from exc
     return yaml.safe_load(text)

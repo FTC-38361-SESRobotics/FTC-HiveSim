@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import queue
 import subprocess
@@ -183,9 +184,18 @@ class Launcher:
             items = list(self._jobs.values())
         for _title, proc in items:
             try:
-                proc.terminate()
+                if sys.platform == "win32" and proc.poll() is None:
+                    subprocess.run(
+                        ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        timeout=5, check=False)
+                else:
+                    proc.terminate()
             except BaseException:         # noqa: BLE001
-                pass
+                try:
+                    proc.terminate()
+                except BaseException:     # noqa: BLE001
+                    pass
         return len(items)
 
 
@@ -596,6 +606,9 @@ class ControlCenter:
         self.text.insert("end", f"[{stamp}] ", "warn")
         self.text.insert("end", f"{title} │ ", "warn")
         self.text.insert("end", line + "\n", kind)
+        # 限制日志总行数，避免长跑占满内存
+        if int(self.text.index("end-1c").split(".")[0]) > 4000:
+            self.text.delete("1.0", "1000.0")
         self.text.see("end")
         self.text.configure(state="disabled")
 
@@ -810,12 +823,20 @@ class ControlCenter:
         except ValueError:
             rel = str(full)
         base = "docs/baselines/baseline_v020.json"
-        if not (self.root_path / base).is_file():
+        base_path = self.root_path / base
+        if not base_path.is_file():
             self._log("err", "评估", f"找不到基线 {base}，先跑一次「32 场」")
             return
+        # 默认对齐基线的 seed0（通常为 0），避免与默认 seed_var=7 错位白跑
+        base_seed = 0
+        try:
+            base_data = json.loads(base_path.read_text(encoding="utf-8"))
+            base_seed = int(base_data.get("seed0", 0))
+        except Exception:
+            base_seed = 0
         out = f"logs/compare_{time.strftime('%Y%m%d-%H%M%S')}.json"
         self.launcher.run("评估对比", [
-            "run_eval.py", "--n", "32", "--seed", str(self._in(self.seed_var, 0)),
+            "run_eval.py", "--n", "32", "--seed", str(base_seed),
             "--jobs", str(max(1, self._in(self.jobs_var, 4))),
             "--params", rel, "--candidate-side", self.eval_side.get(),
             "--opponent", self.opponent_var.get(),
@@ -845,6 +866,8 @@ class ControlCenter:
 
     def open_path(self, rel: str):
         target = self.root_path / rel
+        if rel == "logs" and not target.exists():
+            target.mkdir(parents=True, exist_ok=True)
         if not target.exists():
             self._log("err", "打开", f"不存在：{target}")
             return
@@ -893,7 +916,7 @@ def run_center_gui() -> int:
 
     root = tk.Tk()
     try:
-        ControlCenter(root)
+        cc = ControlCenter(root)
     except BaseException as exc:          # noqa: BLE001
         import traceback
         from tkinter import messagebox
@@ -903,8 +926,21 @@ def run_center_gui() -> int:
                                  f"{type(exc).__name__}: {exc}")
         except BaseException:             # noqa: BLE001
             print(exc)
+        try:
+            root.destroy()
+        except BaseException:             # noqa: BLE001
+            pass
         return 1
-    root.mainloop()
+
+    def _on_close():
+        cc.launcher.stop_all()
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", _on_close)
+    try:
+        root.mainloop()
+    finally:
+        cc.launcher.stop_all()
     return 0
 
 

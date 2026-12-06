@@ -33,9 +33,10 @@
 | 16 | f64 | elapsed（AUTO 阶段已过秒数） |
 | 24 | f64 | opmode_active（0/1） |
 | 32 | i32 | n_motor_state |
-| …  | f64 | 每个电机的编码器计数 |
+| 36 | i32 | acked_seq（最近已消费的 cmd seq） |
+| 40 | f64 | 每个电机的编码器计数（n_motor_state 个） |
 | …  | i32 | n_sensor |
-| …  | f64 | 每个传感器的值 |
+| …  | f64 | 每个传感器的值（n_sensor 个） |
 
 `tick`：Python 每步完写自己 +1；Java 等它变化。这样两边严格交替，
 不会出现 Java 跑飞或 Python 空转。
@@ -87,8 +88,26 @@ class SharedBus:
         self._cmd_map = None
         self._cmd_file = None
 
+    def __enter__(self) -> "SharedBus":
+        return self
+
+    def __exit__(self, *args) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """关闭 mmap 与底层文件句柄（Windows 上未关 mmap 会锁住临时目录导致无法删除）。"""
+        for attr in ("_state_map", "_state_file", "_cmd_map", "_cmd_file"):
+            obj = getattr(self, attr, None)
+            if obj is not None:
+                try:
+                    obj.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                setattr(self, attr, None)
+
     # ------------------------------------------------------------ Python 侧
     def create(self) -> None:
+        self.close()
         self.dir.mkdir(parents=True, exist_ok=True)
         for p in (self.cmd_path, self.state_path):
             with open(p, "wb") as f:
@@ -104,32 +123,40 @@ class SharedBus:
         Java 写完 cmd 才去读 t0，如果模拟器在这之前就推进了 tick，
         Java 会把"更早的一次推进"当成自己的确认，于是时间线错位
         （2026-12-04 实测：同一程序三次跑出两种轨迹）。
+
+        写入顺序：先写载荷（sim_time/elapsed/active/n_motor/motors/sensors），
+        最后再发布 acked_seq 与 tick，避免 Java 在半写状态被提前唤醒或读到撕裂数据。
         """
-        buf = bytearray(self.SIZE)
+        n_m = len(motor_counts)
+        n_s = len(sensors)
+        total = STATE_HEADER.size + 8 * n_m + 4 + 8 * n_s
+        if total > self.SIZE:
+            raise ValueError(f"state 载荷超限：{total} > {self.SIZE}")
+        buf = bytearray(total)
         STATE_HEADER.pack_into(buf, 0, MAGIC, tick, sim_time, elapsed,
-                               1.0 if active else 0.0, len(motor_counts),
-                               int(acked_seq))
+                               1.0 if active else 0.0, n_m, int(acked_seq))
         off = STATE_HEADER.size
-        for v in motor_counts:
-            struct.pack_into("<d", buf, off, float(v))
-            off += 8
-        struct.pack_into("<i", buf, off, len(sensors))
+        if n_m:
+            struct.pack_into(f"<{n_m}d", buf, off, *(float(v) for v in motor_counts))
+            off += 8 * n_m
+        struct.pack_into("<i", buf, off, n_s)
         off += 4
-        for v in sensors:
-            struct.pack_into("<d", buf, off, float(v))
-            off += 8
+        if n_s:
+            struct.pack_into(f"<{n_s}d", buf, off, *(float(v) for v in sensors))
         # 用 mmap 写：Java 侧是 MappedByteBuffer，普通 write() 不会让它的
         # 映射页可见（2026-12-04 实测：Java 永远等不到 tick 变化而卡死）。
         # 两端都走 mmap 才能共享同一块页。
-        struct.pack_into("<i", buf, 4, 0)          # 先写 tick=0 = "正在写"
         if self._state_map is None:
             self._state_file = open(self.state_path, "r+b")
             self._state_map = mmap_module.mmap(
                 self._state_file.fileno(), self.SIZE)
         mv = self._state_map
-        mv[0:] = bytes(buf)
-        struct.pack_into("<ii", mv, 0, MAGIC, tick)   # 写完再放真实 tick
-        mv.flush()
+        # 先写 [8:36] 元数据与 [40:total] 载荷，不碰 [0:8](magic,tick) 和 [36:40](acked_seq)
+        mv[8:36] = buf[8:36]
+        mv[STATE_MOTORS_OFFSET:total] = buf[STATE_MOTORS_OFFSET:total]
+        # 最后原子级发布 acked_seq 与 (MAGIC, tick)，绝不把 tick 临时清零
+        struct.pack_into("<i", mv, STATE_ACK_OFFSET, int(acked_seq))
+        struct.pack_into("<ii", mv, 0, MAGIC, int(tick))
 
     def read_cmd(self) -> dict:
         # 同样用 mmap 读：Java 也是 mmap 写的，普通 read() 会读到
@@ -138,17 +165,24 @@ class SharedBus:
             self._cmd_file = open(self.cmd_path, "rb")
             self._cmd_map = mmap_module.mmap(
                 self._cmd_file.fileno(), 0, access=mmap_module.ACCESS_READ)
-        data = bytes(self._cmd_map[:])
-        magic, seq, n_motor = CMD_HEADER.unpack_from(data, 0)
+        mv = self._cmd_map
+        magic, seq, n_motor = CMD_HEADER.unpack_from(mv, 0)
         if magic != MAGIC:
             raise ValueError(f"cmd magic 不匹配：{magic:#x}")
+        max_elems = (self.SIZE - CMD_HEADER.size - 8) // 8
+        if n_motor < 0 or n_motor > max_elems:
+            raise ValueError(f"cmd n_motor 越界：{n_motor}")
         off = CMD_HEADER.size
-        motors = list(struct.unpack_from(f"<{n_motor}d", data, off))
+        motors = (list(struct.unpack_from(f"<{n_motor}d", mv, off))
+                  if n_motor else [])
         off += 8 * n_motor
-        (n_servo,) = struct.unpack_from("<i", data, off)
+        (n_servo,) = struct.unpack_from("<i", mv, off)
         off += 4
-        servos = list(struct.unpack_from(f"<{n_servo}d", data, off))
+        if n_servo < 0 or off + 8 * n_servo + 4 > self.SIZE:
+            raise ValueError(f"cmd n_servo 越界：{n_servo}")
+        servos = (list(struct.unpack_from(f"<{n_servo}d", mv, off))
+                  if n_servo else [])
         off += 8 * n_servo
-        (flags,) = struct.unpack_from("<i", data, off)
+        (flags,) = struct.unpack_from("<i", mv, off)
         return {"seq": seq, "motors": motors, "servos": servos,
                 "finished": bool(flags & FLAG_FINISHED)}

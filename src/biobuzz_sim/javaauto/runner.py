@@ -162,41 +162,120 @@ class JavaMatch:
                          (self.cfg.get("sensors") or {}).items())
         return motors, servos, sensors
 
+    def _drive_cmd_for(self, key: str) -> Tuple[float, float]:
+        if key in self._cmd_by_car:
+            return self._cmd_by_car[key]
+        if not self._cmd_by_car and self.drive_cars == []:
+            return self._vx, self._wz
+        return 0.0, 0.0
+
+    def _sync_drive_actions(self, m) -> None:
+        """把当前 Java (vx, wz) 写入本方执行器的 drive 动作，避免 inner(dt) 先 _stop()
+        再二次调 _apply_mecanum（v0.8.0 惯性减速 3.6 > 加速 2.4 会把车速压死在 0.01 m/s）。"""
+        from biobuzz_sim.match.actions import Action
+        for key, ex in m.executors.items():
+            if ex.alliance != self.alliance:
+                continue
+            vx, wz = self._drive_cmd_for(key)
+            ex.action = Action("drive", vx=vx, vy=0.0, wz=wz)
+
+    def _apply_aux(self, w) -> None:
+        """舵机状态记录 + 发射电机门控出手（不再重复调 _apply_mecanum）。"""
+        for key, rob in w.robots.items():
+            if rob.alliance != self.alliance:
+                continue
+            self._apply_servos(w, key)
+            self._maybe_fire_from_motor(w, key, rob)
+
+    def _sensor_kind_map(self) -> Dict[str, str]:
+        """端口名 → 传感器类型（YAML 省略 kind 时按端口前缀推断）。"""
+        kinds: Dict[str, str] = {}
+        for _name, spec in (self.cfg.get("sensors") or {}).items():
+            sim = spec["sim"]
+            kind = spec.get("kind", "")
+            if not kind:
+                if sim.startswith("imu_"):
+                    kind = "imu"
+                elif sim.endswith("_color"):
+                    kind = "color"
+                elif sim.endswith("_touch"):
+                    kind = "touch"
+                else:
+                    kind = "distance"
+            kinds[sim] = kind
+        return kinds
+
     def attach(self, w, m) -> None:
         """让外部主循环接管（可视化运行器用它）。
 
         与 run() 的区别：这里不自己步进，只把 Java 的功率准备好，
-        由调用方在 `_driving=True` 时每步调用 `_apply_mecanum`。
+        由调用方在 `_driving=True` 时通过 `Action("drive")` 驱动，每物理步只调一次 `_apply_mecanum`。
         """
+        from biobuzz_sim.match.actions import Action
+
         self._vx = self._wz = 0.0
         self._driving = False
+        self._java_driving = False
         inner = w.controller
+        jm = self
+        orig_pol = m.policies.get(self.alliance)
+
+        class _JavaBridgePolicy:
+            def act(self, obs):
+                if jm._driving:
+                    keys = ("A", "B") if jm.alliance == "red" else ("C", "D")
+                    return {
+                        k: Action("drive", vx=jm._drive_cmd_for(k)[0],
+                                  vy=0.0, wz=jm._drive_cmd_for(k)[1])
+                        for k in keys
+                    }
+                if orig_pol is not None:
+                    return orig_pol.act(obs)
+                return {}
+
+        m.policies[self.alliance] = _JavaBridgePolicy()
 
         def _ctrl(dt: float) -> None:
+            if self._driving and m.clock.phase == "AUTO":
+                self._sync_drive_actions(m)
             if inner is not None:
                 inner(dt)
-            if self._driving:
-                self._apply_mecanum(w)
+            if self._driving and m.clock.phase == "AUTO":
+                self._apply_aux(w)
 
         w.controller = _ctrl
 
     def kill(self) -> None:
-        """结束 Java 子进程。"""
-        if self.proc is not None and self.proc.poll() is None:
+        """结束 Java 子进程并回收句柄。"""
+        if self.proc is None:
+            return
+        if self.proc.poll() is None:
             try:
                 self.proc.kill()
+                self.proc.wait(timeout=3.0)
             except Exception:       # noqa: BLE001
                 pass
+        for pipe in (self.proc.stdout, self.proc.stderr):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except Exception:   # noqa: BLE001
+                    pass
 
     # ------------------------------------------------------------ 子进程
-    def start_java(self) -> None:
-        # 真实物理步长（240 Hz = 4.1667 ms）
-        w0 = getattr(self, '_world_ref', None)
-        self._step_ms = (float(w0.model.opt.timestep) * 1000.0
-                         if w0 is not None else 4.0)
-        from biobuzz_sim.javaauto.env import find_jdk
+    def start_java(self, step_ms: Optional[float] = None) -> None:
+        # 真实物理步长（240 Hz = 4.1667 ms；若 hold_ticks/steps_per_tick > 1 需按实际推进步长传入）
+        if step_ms is not None and step_ms > 0:
+            self._step_ms = float(step_ms)
+        else:
+            w0 = getattr(self, "_world_ref", None)
+            self._step_ms = (float(w0.model.opt.timestep) * 1000.0
+                             if w0 is not None else 4.0)
+        from biobuzz_sim.javaauto.env import find_jdk, java_executable
         jdk = find_jdk()
-        java = jdk / "bin" / "java.exe"
+        if jdk is None:
+            raise RuntimeError("未找到 JDK，请安装 JDK 17+ 或设置 JAVA_HOME")
+        java = java_executable(jdk)
 
         name_to_sim = {n: v["sim"] for n, v in
                        (self.cfg.get("motors") or {}).items()}
@@ -204,19 +283,26 @@ class JavaMatch:
                              (self.cfg.get("servos") or {}).items()}
         sensor_name_to_sim = {n: v["sim"] for n, v in
                               (self.cfg.get("sensors") or {}).items()}
+        # SensorReader 对 imu 输出 3 个浮点（yaw/pitch/roll），其余占 1 格；索引必须按步长累加
+        sensor_kinds = self._sensor_kind_map()
+        sensor_index: Dict[str, int] = {}
+        sensor_off = 0
+        for sim in self.sensor_sim:
+            sensor_index[sim] = sensor_off
+            sensor_off += 3 if sensor_kinds.get(sim) == "imu" else 1
         mapping = {
             "name_to_sim": name_to_sim,
             "servo_name_to_sim": servo_name_to_sim,
             "sensor_name_to_sim": sensor_name_to_sim,
             "motor_index": {sim: i for i, sim in enumerate(self.motor_sim)},
             "servo_index": {sim: i for i, sim in enumerate(self.servo_sim)},
-            "sensor_index": {sim: i for i, sim in enumerate(self.sensor_sim)},
+            "sensor_index": sensor_index,
             # 真实物理步长（240 Hz = 4.1667 ms）。Java 的 sleep() 必须用它
             # 算步数，硬编码 4.0 会和模拟器逐渐错开（2026-12-05 实测）。
             "step_ms": float(self._step_ms),
             "n_motor": len(self.motor_sim),
             "n_servo": len(self.servo_sim),
-            "n_sensor": len(self.sensor_sim),
+            "n_sensor": sensor_off,
         }
         ports_path = self.bus_dir / "ports.json"
         ports_path.write_text(json.dumps(mapping, ensure_ascii=False),
@@ -250,22 +336,30 @@ class JavaMatch:
         bus = SharedBus(self.bus_dir)
         bus.create()
 
-        # 蓝方用内置策略；用户联盟 AUTO 阶段由 Java 接管（策略给空动作）
-        class _Null:
+        # 蓝方用内置策略；用户联盟 AUTO 阶段由 Java 接管（输出 drive 动作，避免 inner 先 _stop）
+        jm = self
+        self_alliance = self.alliance
+
+        class _JavaPolicy:
             def act(self, obs):
                 keys = ("A", "B") if self_alliance == "red" else ("C", "D")
+                if jm._java_driving:
+                    return {
+                        k: Action("drive", vx=jm._drive_cmd_for(k)[0],
+                                  vy=0.0, wz=jm._drive_cmd_for(k)[1])
+                        for k in keys
+                    }
                 return {k: Action() for k in keys}
 
-        self_alliance = self.alliance
         rng = np.random.default_rng(self.seed)
-        policies = {"red": _Null(), "blue": ScriptedPolicy("blue", rng)}
+        policies = {"red": _JavaPolicy(), "blue": ScriptedPolicy("blue", rng)}
         if self.alliance == "blue":
-            policies = {"red": ScriptedPolicy("red", rng), "blue": _Null()}
+            policies = {"red": ScriptedPolicy("red", rng), "blue": _JavaPolicy()}
 
         m = MatchRunner(seed=self.seed, visuals=False, policies=policies,
                         auto_only=(mode == "auto_only"),
                         auto_alliance=self.alliance)
-        # MatchRunner 的 controller 上再包一层：AUTO 期间用 Java 功率覆盖。
+        # MatchRunner 的 controller 上再包一层：AUTO 期间把 Java (vx,wz) 同步到 drive 动作。
         # TELEOP 必须关掉覆盖，否则会把 AI 的轮速清成 0。
         inner = m.world.controller
         self._vx = 0.0
@@ -274,16 +368,20 @@ class JavaMatch:
         self._java_driving = True
 
         def _ctrl(dt: float) -> None:
+            if self._java_driving and m.clock.phase == "AUTO":
+                self._sync_drive_actions(m)
             if inner is not None:
                 inner(dt)
-            if self._java_driving:
-                self._apply_mecanum(w_ref[0])
+            if self._java_driving and m.clock.phase == "AUTO":
+                self._apply_aux(w_ref[0])
 
         w_ref = [m.world]
         m.world.controller = _ctrl
+        ts0 = float(m.world.model.opt.timestep)
+        steps_per_tick0 = max(1, int(round(CTRL_DT / ts0)))
         self._write_state(bus, m.world, m)
         self._world_ref = m.world
-        self.start_java()
+        self.start_java(step_ms=ts0 * 1000.0 * steps_per_tick0 * max(1, int(hold_ticks)))
         prev_seq = -1
         t_start = time.perf_counter()
         ticks = 0
@@ -370,6 +468,10 @@ class JavaMatch:
         finally:
             self._java_driving = False
             self._collect_java()
+            try:
+                bus.close()
+            except Exception:            # noqa: BLE001
+                pass
             try:
                 m.world.close()
             except Exception:            # noqa: BLE001
@@ -511,7 +613,6 @@ class JavaMatch:
             from biobuzz_sim.match.executor import FIRE_INTERVAL
             if ex._fire_one():
                 ex.shot_gate[ex.alliance] = w.time + FIRE_INTERVAL
-                ex.shots += 1
         except Exception:            # noqa: BLE001
             pass
 
@@ -550,21 +651,31 @@ class JavaMatch:
     def _make_executor(self, w, key: str):
         from biobuzz_sim.match.executor import RobotExecutor
         try:
-            # 出手散布略减，便于 AUTO 程序验证（仍保留一点噪声）
-            rng = np.random.default_rng(self.seed + hash(key) % 997)
+            # 用确定性偏置代替内置 hash()，保证 --seed 跨进程完全可复现
+            offset = sum(ord(c) for c in key)
+            rng = np.random.default_rng(self.seed + offset)
             return RobotExecutor(w, key, rng, self._shot_gate)
         except Exception:            # noqa: BLE001
             return None
 
     def _encoder_count(self, w, sim: str) -> float:
-        import mujoco
-        aid = mujoco.mj_name2id(w.model, mujoco.mjtObj.mjOBJ_ACTUATOR, sim)
-        if aid < 0:
+        cache = getattr(self, "_enc_qadr", None)
+        if cache is None or getattr(self, "_enc_model", None) is not w.model:
+            cache = {}
+            self._enc_qadr = cache
+            self._enc_model = w.model
+        qadr = cache.get(sim)
+        if qadr is None:
+            import mujoco
+            aid = mujoco.mj_name2id(w.model, mujoco.mjtObj.mjOBJ_ACTUATOR, sim)
+            if aid < 0:
+                qadr = -1
+            else:
+                joint = int(w.model.actuator_trnid[aid, 0])
+                qadr = int(w.model.jnt_qposadr[joint]) if joint >= 0 else -1
+            cache[sim] = qadr
+        if qadr < 0:
             return 0.0
-        joint = int(w.model.actuator_trnid[aid, 0])
-        if joint < 0:
-            return 0.0
-        qadr = int(w.model.jnt_qposadr[joint])
         angle = float(w.data.qpos[qadr])
         return angle / (2 * math.pi) * 28.0
 
@@ -572,10 +683,7 @@ class JavaMatch:
         counts = [self._encoder_count(w, sim) for sim in self.motor_sim]
         from biobuzz_sim.javaauto.sensors import SensorReader
         if not hasattr(self, "_sens"):
-            kinds = {}
-            for name, spec in (self.cfg.get("sensors") or {}).items():
-                kinds[spec["sim"]] = spec.get("kind", "")
-            self._sens = SensorReader(w, self.alliance, kinds)
+            self._sens = SensorReader(w, self.alliance, self._sensor_kind_map())
         sensors = self._sens.read(self.sensor_sim)
         self.tick += 1
         bus.write_state(tick=self.tick,

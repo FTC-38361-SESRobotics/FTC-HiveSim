@@ -132,11 +132,15 @@ class MatchView:
 
     def load_auto(self, program) -> None:
         self.auto_program = program
+        if getattr(self, "runner", None) is not None:
+            self.runner.close()
         self._build()
 
     def clear_auto(self) -> None:
         self.auto_program = None
         self.auto_interp = None
+        if getattr(self, "runner", None) is not None:
+            self.runner.close()
         self._build()
 
     def restart(self, seed: int | None = None) -> None:
@@ -195,8 +199,8 @@ class MatchView:
         target = (time.perf_counter() - self._wall_t0) * sp
         steps = 0
         chunk = 1.0 / 60.0
-        # 落后太多直接重锚，宁可掉模拟也不卡成幻灯
-        if target - self.runner.clock.t > 0.40:
+        # 落后太多直接重锚，宁可掉模拟也不卡成幻灯（高倍速时按倍速放宽阈值）
+        if target - self.runner.clock.t > max(0.40, 0.25 * sp):
             self.resync_clock()
             return 0
         while (not self.runner.finished
@@ -291,7 +295,7 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
     root.configure(bg=GUI_BG)
     root.geometry(f"{W}x{H + 280}")
     root.minsize(720, 480)
-    root.grid_rowconfigure(0, weight=1)
+    root.grid_rowconfigure(0, weight=0)
     root.grid_columnconfigure(0, weight=1)
 
     # 顶栏 HUD
@@ -335,7 +339,31 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
     panel = tk.Frame(root, bg=GUI_BG)
     panel.grid(row=3, column=0, sticky="ew", padx=10, pady=(4, 8))
 
-    end_overlay = {"win": None}
+    end_overlay = {"item": None, "frame": None}
+
+    def _clear_end_overlay():
+        if end_overlay["item"] is not None:
+            try:
+                canvas.delete(end_overlay["item"])
+            except Exception:
+                pass
+            end_overlay["item"] = None
+        if end_overlay["frame"] is not None:
+            try:
+                end_overlay["frame"].destroy()
+            except Exception:
+                pass
+            end_overlay["frame"] = None
+
+    def _reset_manual_ui():
+        manual_var.set(False)
+        manual["on"] = False
+        view.runner.manual = None
+        driver_hud.set_visible(False)
+        binder.blur()
+        drive_state["made"] = 0
+        drive_state["lock"] = False
+        driver_hud.lock_on = False
 
     def mk(parent, text, cmd, primary=False, width=8):
         return tk.Button(parent, text=text, command=cmd, width=width,
@@ -355,23 +383,12 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
 
     def restart():
         view.restart()
-        view.resync_clock()
+        set_speed(view.speed)
         btn_pause.config(text="暂停")
-        if end_overlay["win"] is not None:
-            try:
-                end_overlay["win"].destroy()
-            except Exception:
-                pass
-            end_overlay["win"] = None
+        _clear_end_overlay()
         if view.auto_program is None:
-            manual_var.set(False)
-            manual["on"] = False
+            _reset_manual_ui()
             view.runner.policies["red"] = ScriptedPolicy("red", view.runner.rng)
-            driver_hud.set_visible(False)
-            binder.blur()
-            drive_state["made"] = 0
-            drive_state["lock"] = False
-            driver_hud.lock_on = False
 
     def set_speed(s):
         view.speed = float(s)
@@ -477,12 +494,13 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
     def _apply_program(prog) -> None:
         view.auto_mode = "auto_only" if mode_var.get() == "auto_only" else "full"
         view.load_auto(prog)
+        set_speed(view.speed)
         view.paused = False
         btn_pause.config(text="暂停")
-        manual_var.set(False)
-        manual["on"] = False
-        view.runner.manual = None
+        _clear_end_overlay()
+        _reset_manual_ui()
         chk_manual.config(state="disabled")
+        root.title(f"BIOBUZZ 比赛观赛 · AUTO: {prog.name}")
         _refresh_auto_labels()
 
     def load_auto_file() -> None:
@@ -505,13 +523,14 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
         _apply_program(prog)
 
     def clear_auto() -> None:
-        view.clear_auto()
         view.auto_mode = "full"
         mode_var.set("full")
+        view.clear_auto()
+        set_speed(view.speed)
+        btn_pause.config(text="暂停")
+        _clear_end_overlay()
+        _reset_manual_ui()
         chk_manual.config(state="normal")
-        manual_var.set(False)
-        manual["on"] = False
-        view.runner.manual = None
         _refresh_auto_labels()
         root.title("BIOBUZZ 比赛观赛")
 
@@ -577,13 +596,15 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
     opp_info = tk.StringVar(value="")
 
     def change_opponent(*_):
-        view.opponent = opp_var.get()
+        new_opp = opp_var.get()
+        if new_opp == view.opponent:
+            return
+        view.opponent = new_opp
         view.restart()
-        view.resync_clock()
+        set_speed(view.speed)
         btn_pause.config(text="暂停")
-        manual_var.set(False)
-        manual["on"] = False
-        view.runner.manual = None
+        _clear_end_overlay()
+        _reset_manual_ui()
         _refresh_auto_labels()
 
     opp_var.trace_add("write", change_opponent)
@@ -611,7 +632,6 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
         tip_pct = 100.0 * load / max(1e-6, w.tip_mass_kg)
         ex = view.runner.executors['A']
         err = math.degrees(ex._aim_error())
-        pos = w.data.xpos[r.body]
         adr = w._qvel_adr(r.body)
         spd = float(np.linalg.norm(w.data.qvel[adr:adr+2]))
         return {
@@ -692,23 +712,25 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
         # J/SHIFT：只开吸球闸，不发 collect 自动驾驶
         ex.manual_intake = bool(intent.intake)
         obs = view.runner.obs or view.runner.observe()
-        if intent.shoot_edge or intent.force_edge:
-            # SPACE/X：就地出手（弹道解），绝不切到 shoot 站位 AI
-            before = ex.shots
-            loose = 55.0 if drive_state["lock"] else 45.0
-            if ex.force_fire(loose_deg=loose):
-                if ex.shots > before:
-                    drive_state['made'] += 1
-            if sol is not None:
-                driver_hud.fly_target = float(sol["rpm"])
-        elif intent.outtake_edge:
-            ex.outtake_one()
-        elif intent.flower_edge and obs.flowers:
-            # 够得到才放，不开过去
-            fl = obs.flowers[0]
-            p = view.runner.world.data.xpos[view.runner.world.robots["A"].body]
-            if (fl.x - p[0]) ** 2 + (fl.y - p[1]) ** 2 < 0.55 ** 2:
-                ex._maybe_place_flower((fl.x, fl.y))
+        if not view.paused:
+            if intent.shoot_edge or intent.force_edge:
+                # SPACE/X：就地出手（弹道解），绝不切到 shoot 站位 AI
+                before = ex.shots
+                loose = 55.0 if drive_state["lock"] else 45.0
+                if ex.force_fire(loose_deg=loose):
+                    if ex.shots > before:
+                        drive_state['made'] += 1
+                if sol is not None:
+                    driver_hud.fly_target = float(sol["rpm"])
+            elif intent.outtake_edge:
+                ex.outtake_one()
+            elif intent.flower_edge and obs.flowers:
+                # 找最近的花，够得到才放，不开过去
+                p = view.runner.world.data.xpos[view.runner.world.robots["A"].body]
+                fl = min(obs.flowers,
+                         key=lambda f: (f.x - p[0]) ** 2 + (f.y - p[1]) ** 2)
+                if (fl.x - p[0]) ** 2 + (fl.y - p[1]) ** 2 < 0.55 ** 2:
+                    ex._maybe_place_flower((fl.x, fl.y))
         if intent.lock_edge:
             drive_state['lock'] = not drive_state['lock']
             driver_hud.lock_on = drive_state['lock']
@@ -743,7 +765,8 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
             return
         if code.isdigit():
             if code == '0':
-                view.orbit.distance = 6.5
+                view.orbit.dist = 6.5
+                view._sync_cam_dict()
                 view._dirty = True
             else:
                 idx = int(code) - 1
@@ -778,9 +801,9 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
         ui["dragging"] = False
         ui["job"] = None
         view._dirty = True
-        if end_overlay["win"] is not None:
+        if end_overlay["item"] is not None:
             try:
-                canvas.coords(end_overlay["win"],
+                canvas.coords(end_overlay["item"],
                               canvas.winfo_width() // 2,
                               canvas.winfo_height() // 2)
             except Exception:
@@ -795,7 +818,7 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
     canvas.bind("<Configure>", schedule_resize)
 
     def show_end_screen():
-        if end_overlay["win"] is not None:
+        if end_overlay["item"] is not None:
             return
         sc = view.runner.score.summary()
         rr = bb = 0
@@ -810,7 +833,8 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
         tk.Label(win, text=f"RP  {rr} : {bb}", font=("Consolas", 14),
                  bg=CARD, fg=MUTED).pack()
         mk(win, "再来一局", restart, primary=True, width=12).pack(pady=(12, 0))
-        end_overlay["win"] = canvas.create_window(
+        end_overlay["frame"] = win
+        end_overlay["item"] = canvas.create_window(
             canvas.winfo_width() // 2, canvas.winfo_height() // 2,
             window=win)
 
@@ -859,7 +883,7 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
                 manual_hint.set(f"{phase} 全体静止  ·  ` 键位")
             if controls_help.visible:
                 controls_help.set_visible(True)
-        catch = 2 if dragging else max(2, min(5, int(2 + view.speed * 2)))
+        catch = 2 if dragging else max(2, min(12, int(2 + view.speed * 2)))
         view.tick_realtime(max_catchup=catch)
         need_draw = (not view.paused) or view._dirty or img_ref["photo"] is None
         if view.paused and not need_draw:

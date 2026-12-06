@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import math
 import re
 from typing import Any, List, Optional
 
@@ -32,8 +33,9 @@ _ELAPSED_RE = re.compile(r"^\s*elapsed\s*>=\s*([0-9]+(?:\.[0-9]+)?)\s*$")
 
 # ---------------------------------------------------------------- 小工具
 def _is_num(v: Any) -> bool:
-    """bool 是 int 的子类，必须排除，否则 true 会被当成 1。"""
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+    """bool 是 int 的子类，必须排除；NaN/Inf 也不合法。"""
+    return (isinstance(v, (int, float)) and not isinstance(v, bool)
+            and math.isfinite(float(v)))
 
 
 def _is_int(v: Any) -> bool:
@@ -235,7 +237,13 @@ def _build_step(step: dict) -> AutoStep:
     else:
         until = parse_until(DEFAULT_UNTIL[do])
     assert until is not None, step.get("until")   # validate() 已保证
-    timeout = float(step.get("timeout", DEFAULT_TIMEOUT[do]))
+    if "timeout" in step:
+        timeout = float(step["timeout"])
+    elif do == "wait":
+        # 显式 wait seconds > 默认 5s 时自动拉齐 timeout，避免 wait(10) 在 5s 提前超时
+        timeout = min(TIMEOUT_MAX, max(DEFAULT_TIMEOUT[do], seconds + 0.5))
+    else:
+        timeout = float(DEFAULT_TIMEOUT[do])
     return AutoStep(
         do=do,
         until=until,
@@ -266,7 +274,9 @@ def build(raw: dict, source: str = "") -> AutoProgram:
         description=str(raw.get("description", "")),
         source=source,
     )
-    fp = fingerprint_of(prog.as_dict())
+    fp_data = prog.as_dict()
+    fp_data.pop("source", None)
+    fp = fingerprint_of(fp_data)
     return AutoProgram(
         schema=prog.schema, name=prog.name, alliance=prog.alliance,
         robots=prog.robots, on_timeout=prog.on_timeout,

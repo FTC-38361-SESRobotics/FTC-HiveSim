@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Optional, Tuple
 
 from ..config.units import NECTAR_MASS_KG, POLLEN_MASS_KG
+from . import rules
 from .observation import Observation
 
 # 翻转阈值：上格载荷达到 8 个花粉的等效重量（physics_config.tip_threshold_pollen: 8）
@@ -165,11 +166,22 @@ def poach_ball(obs: Observation, enemy_alliance: str,
     """
     if not my_robots or not obs.balls:
         return None
+    # 过滤 G408 对手 NECTAR 与 T-60 前未解锁的 NECTAR，避免抢不可捡的球
+    my_alliance = "blue" if enemy_alliance == "red" else "red"
+    own_nectar = f"NECTAR_{my_alliance}"
+    unlocked = obs.remaining <= rules.NECTAR_UNLOCK_REMAINING_S
+    legal = [
+        b for b in obs.balls
+        if not b.kind.startswith("NECTAR_")
+        or (b.kind == own_nectar and unlocked)
+    ]
+    if not legal:
+        return None
     nearest = min(min(math.hypot(b.x - r.x, b.y - r.y) for r in my_robots)
-                  for b in obs.balls)
+                  for b in legal)
     best = None
     best_gain = -1e9
-    for b in obs.balls:
+    for b in legal:
         my_d = min(math.hypot(b.x - r.x, b.y - r.y) for r in my_robots)
         if my_d > nearest + max_detour_m:
             continue                      # 绕太远，不如拿脚边那颗

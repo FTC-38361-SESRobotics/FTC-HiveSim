@@ -6,12 +6,19 @@ package com.qualcomm.robotcore.util;
  */
 public class ElapsedTime {
 
+    private static volatile SharedBus defaultBus;
+
     private SharedBus bus;
     private double start;
     private double startElapsed;
 
+    public static void setDefaultBus(SharedBus bus) {
+        defaultBus = bus;
+    }
+
     public ElapsedTime() {
-        start = System.nanoTime() / 1e9;   // 未接模拟器时的兜底
+        this.bus = defaultBus;
+        reset();
     }
 
     public void attach(SharedBus bus) {
@@ -25,6 +32,7 @@ public class ElapsedTime {
             startElapsed = bus.elapsed();
         } else {
             start = System.nanoTime() / 1e9;
+            startElapsed = 0.0;
         }
     }
 

@@ -111,8 +111,9 @@ class DriverPanel:
             else:
                 lab.config(text="□", fg="#2a3642")
 
+        has_ball = bool(kinds)
         turret_ok = float(snap.get("turret_ok", 1.0)) >= 0.5
-        if self.lock_on and not turret_ok:
+        if self.lock_on and has_ball and not turret_ok:
             self.status.set("炮台无解 · 再退远一点")
         elif self.lock_on:
             self.status.set("自动炮台 · 锁 HIVE")
@@ -125,7 +126,10 @@ class DriverPanel:
         pitch = float(snap.get("pitch_deg", 0.0))
         spd = float(snap.get("shot_speed", 0.0))
         on_tgt = abs(err) < 8.0 and turret_ok
-        if not turret_ok:
+        if not has_ball:
+            self.aim.set("未载球 · 待命")
+            self.aim_lab.config(fg=MUTED)
+        elif not turret_ok:
             self.aim.set("不可进格 · 换到正前方站位")
             self.aim_lab.config(fg=GOLD)
         else:
@@ -147,7 +151,6 @@ class DriverPanel:
         # snap speed_in_s 仍可用；面板改显示 m/s
         spd_in = float(snap.get("speed_in_s", 0.0))
         self.spd.set(f"{spd_in * 0.0254:.2f} m/s")
-        self._place()
 
 
 class ControlsHelp:

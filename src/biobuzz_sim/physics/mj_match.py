@@ -51,6 +51,11 @@ def _f(v: float) -> str:
     return f"{float(v):.6g}"
 
 
+def _clamp(v: float, lo: float, hi: float) -> float:
+    v = float(v)
+    return lo if v < lo else (hi if v > hi else v)
+
+
 def _quat_between(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """返回把单位向量 a 旋到 b 的四元数 (w,x,y,z)。"""
     a = a / np.linalg.norm(a)
@@ -124,6 +129,8 @@ class MjMatch:
         self.robots: Dict[str, MjRobot] = {}
         self.hive_body: Dict[str, int] = {}
         self.hive_joint_q: Dict[str, int] = {}
+        self.hive_joint_d: Dict[str, int] = {}
+        self._hive_geom_cache: Dict[str, tuple] = {}
         # HIVE 翻转状态机（固定动画，不再做实时物理模拟重心/阻尼器）
         # 每个 HIVE 一份独立状态：idle / tipping，可反复翻转
         self.tipping = {a: {"state": "idle", "timer": 0.0,
@@ -353,6 +360,7 @@ class MjMatch:
             jid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, f"hive_{alliance}_hinge")
             self.hive_body[alliance] = bid
             self.hive_joint_q[alliance] = int(self.model.jnt_qposadr[jid])
+            self.hive_joint_d[alliance] = int(self.model.jnt_dofadr[jid])
             self.data.qpos[self.hive_joint_q[alliance]] = stop
 
         if self.with_robots:
@@ -778,48 +786,67 @@ class MjMatch:
             return float(st["end"])
         return float(st["rest"])
 
-    def _hinge_rot(self, alliance: str) -> np.ndarray:
-        """世界系下的 HIVE 旋转：R_body · Rx(θ_eff)。"""
+    def _hive_geom(self, alliance: str) -> tuple:
+        """按有效铰链角缓存 HIVE 位姿/格心/格口几何（仅在翻转状态切换时重算）。"""
         a = self._effective_hinge_angle(alliance)
+        cached = self._hive_geom_cache.get(alliance)
+        if cached is not None and cached[0] == a:
+            return cached
         c, s = math.cos(a), math.sin(a)
         rx = np.array([[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]])
-        return self._hive_orient[alliance] @ rx
+        r_body = self._hive_orient[alliance]
+        rot = r_body @ rx
+        b = self._hive_b[alliance]
+        p = self._hive_p[alliance]
+        pos = b + r_body @ p - rot @ p
+        z_mid = 0.5 * (cell_geometry.FLOOR_Z + cell_geometry.TOP_Z)
+        centers = []
+        mouths = []
+        mdirs = []
+        for idx in (0, 1):
+            c_loc = np.array([0.0, cell_geometry.cell_center_y(idx), z_mid])
+            cw = pos + rot @ c_loc
+            cw.flags.writeable = False
+            centers.append(cw)
+            mw = pos + rot @ np.array(cell_geometry.mouth_point_local(idx))
+            mw.flags.writeable = False
+            mouths.append(mw)
+            axis = rot @ np.array([0.0, float(cell_geometry.mouth_dir(idx)), 0.0])
+            n = float(np.linalg.norm(axis))
+            if n > 1e-9:
+                axis = axis / n
+            axis.flags.writeable = False
+            mdirs.append(axis)
+        rot.flags.writeable = False
+        pos.flags.writeable = False
+        up_default = 0 if centers[0][2] >= centers[1][2] else 1
+        entry = (a, pos, rot, centers, up_default, mouths, mdirs)
+        self._hive_geom_cache[alliance] = entry
+        return entry
+
+    def _hinge_rot(self, alliance: str) -> np.ndarray:
+        """世界系下的 HIVE 旋转：R_body · Rx(θ_eff)。"""
+        return self._hive_geom(alliance)[2]
 
     def _hive_frame(self, alliance: str):
         """(origin, R)：铰链固定在 pivot，body 绕它旋转。"""
-        b = self._hive_b[alliance]
-        p = self._hive_p[alliance]
-        r_body = self._hive_orient[alliance]
-        rot = self._hinge_rot(alliance)
-        pos = b + r_body @ p - rot @ p
-        return pos, rot
+        g = self._hive_geom(alliance)
+        return g[1], g[2]
 
     def _cell_world_centers(self, alliance: str) -> List[np.ndarray]:
-        pos, rot = self._hive_frame(alliance)
-        out = []
-        for idx in (0, 1):
-            c = np.array([0.0, cell_geometry.cell_center_y(idx),
-                          0.5 * (cell_geometry.FLOOR_Z + cell_geometry.TOP_Z)])
-            out.append(pos + rot @ c)
-        return out
+        return list(self._hive_geom(alliance)[3])
 
     def up_cell_index(self, alliance: str) -> int:
         st = self.tipping[alliance]
         if st["state"] == "tipping" and st["up_end"] is not None:
             return int(st["up_end"])
-        z = [c[2] for c in self._cell_world_centers(alliance)]
-        return 0 if z[0] >= z[1] else 1
+        return int(self._hive_geom(alliance)[4])
 
     def mouth_world_point(self, alliance: str, idx: int) -> np.ndarray:
-        pos, rot = self._hive_frame(alliance)
-        local = np.array(cell_geometry.mouth_point_local(idx))
-        return pos + rot @ local
+        return self._hive_geom(alliance)[5][idx]
 
     def mouth_dir_world(self, alliance: str, idx: int) -> np.ndarray:
-        rot = self._hinge_rot(alliance)
-        axis = rot @ np.array([0.0, float(cell_geometry.mouth_dir(idx)), 0.0])
-        n = float(np.linalg.norm(axis))
-        return axis / n if n > 1e-9 else axis
+        return self._hive_geom(alliance)[6][idx]
 
     def _inside_cell(self, alliance: str, ball_body: int, idx: int,
                      margin: float = 0.02, strict: bool = False) -> bool:
@@ -949,20 +976,23 @@ class MjMatch:
         self.data.qvel[va + 5] = 0.0
 
     def _apply_mecanum(self, r: MjRobot, vx: float, vy: float, wz: float,
-                       dt: float = 0.0) -> None:
+                       dt: Optional[float] = None) -> None:
         """麦轮全向：机体系速度指令 → 带惯性的平面运动学。
 
         简化底盘不能靠轮地摩擦真侧移，故平移/偏航仍走运动学；用加速度
         爬升做出惯性，靠边时削掉外法向速度，减轻「空气墙」硬撞感。
         """
+        if dt is None or float(dt) <= 0.0:
+            dt = (float(self.model.opt.timestep)
+                  if self.model is not None else (1.0 / 240.0))
         dt = max(float(dt), 1e-4)
         if not r.plane_yaw_init:
             r.plane_yaw = self._yaw_from_qpos(r)
             r.plane_yaw_init = True
 
-        vx = float(np.clip(vx, -self.DRV_V_MAX, self.DRV_V_MAX))
-        vy = float(np.clip(vy, -self.DRV_V_MAX, self.DRV_V_MAX))
-        wz = float(np.clip(wz, -self.DRV_W_MAX, self.DRV_W_MAX))
+        vx = _clamp(vx, -self.DRV_V_MAX, self.DRV_V_MAX)
+        vy = _clamp(vy, -self.DRV_V_MAX, self.DRV_V_MAX)
+        wz = _clamp(wz, -self.DRV_W_MAX, self.DRV_W_MAX)
         r.drv_vx = self._approach(r.drv_vx, vx, dt,
                                   self.DRV_ACC_LIN, self.DRV_DEC_LIN)
         r.drv_vy = self._approach(r.drv_vy, vy, dt,
@@ -985,12 +1015,12 @@ class MjMatch:
 
         adr = self._qvel_adr(r.body)
         vmax = self.DRV_V_MAX
-        self.data.qvel[adr + 0] = float(np.clip(wx, -vmax, vmax))
-        self.data.qvel[adr + 1] = float(np.clip(wy, -vmax, vmax))
+        self.data.qvel[adr + 0] = _clamp(wx, -vmax, vmax)
+        self.data.qvel[adr + 1] = _clamp(wy, -vmax, vmax)
         self._stabilize_chassis(r, yaw=yaw)
 
         rad = max(1e-3, r.cfg.wheel_radius_m)
-        spin = float(np.clip(math.hypot(r.drv_vx, r.drv_vy) / rad, -45.0, 45.0))
+        spin = _clamp(math.hypot(r.drv_vx, r.drv_vy) / rad, -45.0, 45.0)
         if r.drv_vx < -1e-3:
             spin = -spin
         for ai in r.actuators:
@@ -1377,10 +1407,14 @@ class MjMatch:
         bx, by = self._HOPPER_XY[int(slot) % 4]
         c, s = math.cos(yaw), math.sin(yaw)
         bqa = self._qpos_adr(bid)
-        self.data.qpos[bqa] = x + c * bx - s * by
-        self.data.qpos[bqa + 1] = y + s * bx + c * by
-        self.data.qpos[bqa + 2] = self._HOPPER_Z
-        self.data.qpos[bqa + 3:bqa + 7] = [1.0, 0.0, 0.0, 0.0]
+        qpos = self.data.qpos
+        qpos[bqa] = x + c * bx - s * by
+        qpos[bqa + 1] = y + s * bx + c * by
+        qpos[bqa + 2] = self._HOPPER_Z
+        qpos[bqa + 3] = 1.0
+        qpos[bqa + 4] = 0.0
+        qpos[bqa + 5] = 0.0
+        qpos[bqa + 6] = 0.0
         bva = self._qvel_adr(bid)
         self.data.qvel[bva:bva + 6] = 0.0
 
@@ -1482,10 +1516,8 @@ class MjMatch:
           idle(+30°) → 8 球 → tipping → idle(−30°) → 再 8 球 → tipping → idle(+30°) …
         全程运动学：每帧直接写 qpos 并清零 qvel。
         """
-        jid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT,
-                                f"hive_{alliance}_hinge")
-        qa = self.model.jnt_qposadr[jid]
-        da = self.model.jnt_dofadr[jid]
+        qa = self.hive_joint_q[alliance]
+        da = self.hive_joint_d[alliance]
         st = self.tipping[alliance]
 
         if st["state"] == "tipping":
@@ -1588,12 +1620,12 @@ class MjMatch:
     def wheel_contacts(self, key: str) -> int:
         """指定机器人有几个轮子接触地面。
 
-        只在机器人子系统启用时才有意义（当前 build() 不生成机器人，直接返回 0）。
-        轮子的 geom 名是 `{key}{wi}_hub` 与 `roll_{key}{wi}_{i}_g`。
+        轮子的 geom 名可能是 `wheel_{key}{wi}_drive`（简化/精细模型）、
+        `{key}{wi}_hub` 或 `roll_{key}{wi}_{i}_g`。
         """
         if key not in self.robots:
             return 0
-        pat = re.compile(rf"^(?:roll_)?{re.escape(key)}\d_")
+        pat = re.compile(rf"^(?:wheel_|roll_)?{re.escape(key)}\d_")
         wheel_geoms = {
             g for g in range(self.model.ngeom)
             if pat.match(self.model.geom(g).name or "")

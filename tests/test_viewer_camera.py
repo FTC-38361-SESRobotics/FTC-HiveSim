@@ -40,8 +40,12 @@ def test_hud_helpers():
 
 
 def test_match_view_tick_realtime():
+    import pytest
     from biobuzz_sim.gui.camera import letterbox_image
-    v = MatchView(seed=0, width=320, height=240)
+    try:
+        v = MatchView(seed=0, width=320, height=240)
+    except Exception as exc:  # noqa: BLE001
+        pytest.skip(f"需要可用的 OpenGL：{exc}")
     try:
         assert (v.W, v.H) == (320, 240)
         v.set_camera("follow_A")

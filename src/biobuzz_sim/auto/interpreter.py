@@ -156,17 +156,12 @@ class AutoInterpreter:
         if u.kind == "never":
             return False
         if u.kind == "arrived":
-            target = step.target
+            # drive_to 用显式坐标；park / shoot_hive 的目标由 _resolved_target 解析并锁定
+            target = step.target if step.target is not None else self._resolved_target(step, st, obs)
             if target is None:
                 return False
-            if (target[0] - robot.x) ** 2 + (target[1] - robot.y) ** 2 <= ARRIVE_TOL_M ** 2:
-                return True
-            # shoot_hive / park 的「到达」用各自的目标点判定
-            resolved = self._resolved_target(step, st, obs)
-            if resolved is None or resolved == target:
-                return False
-            return ((resolved[0] - robot.x) ** 2
-                    + (resolved[1] - robot.y) ** 2) <= ARRIVE_TOL_M ** 2
+            return ((target[0] - robot.x) ** 2
+                    + (target[1] - robot.y) ** 2) <= ARRIVE_TOL_M ** 2
         if u.kind == "carried_ge":
             return robot.carried >= u.value
         if u.kind == "carried_eq":
@@ -226,11 +221,20 @@ class AutoInterpreter:
     # ------------------------------------------------------------ 认领
     def _clean_claims(self, obs: Observation) -> None:
         live = {b.id for b in obs.balls}
+        active_collectors = {
+            key for key, st in self.states.items()
+            if (not st.finished and not st.failed
+                and key in self.program.robots
+                and st.step < len(self.program.robots[key].steps)
+                and self.program.robots[key].steps[st.step].do == "collect")
+        }
         self.claims = {bid: k for bid, k in self.claims.items()
-                       if bid in live and k in self.states}
+                       if bid in live and k in active_collectors}
 
     def _claim_ball(self, obs: Observation, st: _RobotState,
                     robot: RobotObs, kind: str) -> Optional[BallObs]:
+        from .spec import MAX_CLAIM_RADIUS_M
+        max_r2 = MAX_CLAIM_RADIUS_M ** 2
         best: Optional[BallObs] = None
         best_d = 1e18
         for b in obs.balls:
@@ -240,8 +244,14 @@ class AutoInterpreter:
             if owner is not None and owner != st.key:
                 continue
             d = (b.x - robot.x) ** 2 + (b.y - robot.y) ** 2
+            if d > max_r2:
+                continue
             if d < best_d:
                 best, best_d = b, d
+        # 切换目标或无球可认领时，释放本车旧认领，避免锁死多颗球饿死队友
+        for bid in [bid for bid, k in self.claims.items() if k == st.key]:
+            if best is None or bid != best.id:
+                del self.claims[bid]
         if best is not None:
             self.claims[best.id] = st.key
         return best

@@ -68,6 +68,7 @@ public final class JavaLauncher {
         LinearOpMode mode = (LinearOpMode) opmode;
         mode.initForSim(bus, nMotor, nServo);
 
+        int exitCode = 0;
         try {
             mode.runOpMode();
             bus.commit(MotorBus.power, MotorBus.servo, true);
@@ -76,14 +77,15 @@ public final class JavaLauncher {
         } catch (Throwable t) {
             System.err.println("[ERROR] 程序抛异常: " + t);
             t.printStackTrace();
-            System.exit(4);
+            exitCode = 4;
         } finally {
             bus.close();
         }
         // 显式正常退出：MappedByteBuffer 未 unmap 时 JVM 可能以非 0 退出，
         // 而 Python 侧要按退出码判断程序是否正常结束。
         System.out.flush();
-        Runtime.getRuntime().halt(0);
+        System.err.flush();
+        Runtime.getRuntime().halt(exitCode);
     }
 
     @SuppressWarnings("unchecked")

@@ -181,8 +181,6 @@ class Sandbox:
         if not free:
             free = [b for b in self.pollen + self.nectar if b not in self.used]
         for i, bid in enumerate(free[:n]):
-            qb = self.m._qpos_adr(bid)
-            vb = self.m._qvel_adr(bid)
             # 落点：2×2 网格（±4 cm，相邻球距 8 cm > 球直径 7.1 cm，互不重叠），
             # 每层 4 个、层间抬高 7.5 cm
             slot = i % 4
@@ -226,14 +224,7 @@ class Sandbox:
             self._place(b, self._park_slot(i))
             self.m.elements[b]["carried"] = True
             self.m.elements[b]["disabled"] = True
-        # 2) HIVE 回正（此时格内没有球，不会弹飞）
-        jid = mujoco.mj_name2id(self.m.model, mujoco.mjtObj.mjOBJ_JOINT,
-                                "hive_red_hinge")
-        qa = self.m.model.jnt_qposadr[jid]
-        da = self.m.model.jnt_dofadr[jid]
-        self.m.data.qpos[qa] = self.m.cfg.hive.stop_angle_rad
-        self.m.data.qvel[da] = 0.0
-        # 3) 机器人回到初始站位（否则上次实验的位置会被带下去）
+        # 2) 机器人回到初始站位（否则上次实验的位置会被带下去）
         for i, r in enumerate(self.m.robots.values()):
             qa = self.m._qpos_adr(r.body)
             va = self.m._qvel_adr(r.body)
@@ -243,22 +234,23 @@ class Sandbox:
         for b in self.m.elements:
             qb = self.m._qpos_adr(b)
             self.parked[b] = self.m.data.qpos[qb:qb + 3].copy()
-        mujoco.mj_forward(self.m.model, self.m.data)
         self.used = set()
         self.dropped = 0
         self.fire_queue = []
-        # 重置翻转状态机（两个 HIVE 各自独立）
+        self._next_fire = 0.0
+        self._sim_accum = 0.0
+        # 3) 重置翻转状态机与双 HIVE 回正（两个 HIVE 各自独立）
+        stop = self.m.cfg.hive.stop_angle_rad
         for a in ("red", "blue"):
             self.m.tipping[a] = {"state": "idle", "timer": 0.0,
-                                 "start": math.radians(30.0),
-                                 "end": math.radians(30.0),
-                                 "rest": math.radians(30.0),
-                                 "cooldown": 0.0}
-        for a in ("red", "blue"):
-            self.m.data.qpos[self.m.hive_joint_q[a]] = self.m.cfg.hive.stop_angle_rad
-            jid = mujoco.mj_name2id(self.m.model, mujoco.mjtObj.mjOBJ_JOINT,
-                                    f"hive_{a}_hinge")
-            self.m.data.qvel[self.m.model.jnt_dofadr[jid]] = 0.0
+                                 "start": stop,
+                                 "end": stop,
+                                 "rest": stop,
+                                 "cooldown": 0.0,
+                                 "scan_t": 0.0,
+                                 "up_before": None, "up_end": None}
+            self.m.data.qpos[self.m.hive_joint_q[a]] = stop
+            self.m.data.qvel[self.m.hive_joint_d[a]] = 0.0
         mujoco.mj_forward(self.m.model, self.m.data)
 
     # ------------------------------------------------ 推进 / 渲染
@@ -277,7 +269,7 @@ class Sandbox:
             self._sim_accum = 0.0          # 追赶不上就丢弃余量，避免雪崩
         else:
             self._sim_accum -= n * ts
-        for _ in range(max(1, n)):
+        for _ in range(n):
             self.m.step(ts)
         # 停放的球钉在原地（否则 m.step 会把它们挪到机器人料仓并互相挤压）
         for b, pos in getattr(self, "parked", {}).items():
@@ -477,7 +469,7 @@ def run_gui() -> int:
         ⚠ tkinter 的 Scale.set() **不会**触发 command 回调，所以必须
         自己同步 count / 标签，否则预设按钮会「滑块动了但投球数没变」。
         """
-        n = max(1, min(int(n), scale.cget("to")))
+        n = max(1, min(int(n), int(scale.cget("to"))))
         count["n"] = n
         scale.set(n)
         count_lbl.config(text=str(n))
@@ -596,6 +588,7 @@ def run_gui() -> int:
             fps["err"] = ""
         except Exception as exc:            # 渲染失败不要拖垮整个循环
             fps["err"] = f"render err: {exc}"
+            info.set(f"渲染异常：{fps['err']}")
             root.after(200, loop)
             return
         photo = ImageTk.PhotoImage(Image.fromarray(img))
@@ -624,7 +617,14 @@ def run_gui() -> int:
         root.after(max(1, int((TARGET_DT - elapsed) * 1000)), loop)
 
     root.after(60, loop)
-    root.mainloop()
+    try:
+        root.mainloop()
+    finally:
+        try:
+            sb.renderer.close()
+        except Exception:
+            pass
+        sb.m.close()
     return 0
 
 

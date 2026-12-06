@@ -21,6 +21,7 @@
 """
 from __future__ import annotations
 
+import multiprocessing
 import os
 import shutil
 import subprocess
@@ -48,7 +49,9 @@ def web_page() -> Path:
     dst_dir = Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "BIOBUZZ-Sim"
     dst_dir.mkdir(parents=True, exist_ok=True)
     dst = dst_dir / "simulator.html"
-    if not dst.exists() or dst.stat().st_mtime < src.stat().st_mtime:
+    if (not dst.exists()
+            or dst.stat().st_mtime < src.stat().st_mtime
+            or dst.stat().st_size != src.stat().st_size):
         shutil.copy2(src, dst)
     return dst
 
@@ -65,14 +68,29 @@ def cmd_match() -> int:
 
 def cmd_web() -> int:
     import webbrowser
-    webbrowser.open(web_page().as_uri())
-    return 0
+    try:
+        page = web_page()
+        webbrowser.open(page.as_uri())
+        return 0
+    except Exception as exc:
+        traceback.print_exc()
+        try:
+            import tkinter as tk
+            from tkinter import messagebox
+            r = tk.Tk()
+            r.withdraw()
+            messagebox.showerror("网页版启动失败", f"{type(exc).__name__}: {exc}")
+            r.destroy()
+        except Exception:
+            pass
+        return 1
 
 
 def self_smoke() -> int:
     """无窗口自检：依赖、模块、网页资产、跑一场 12 秒迷你比赛。结果写 smoke_log.txt。"""
-    out = Path(sys.executable).parent / "smoke_log.txt" if getattr(sys, "frozen", False) \
-        else _REPO / "smoke_log.txt"
+    out = (Path(sys.executable).parent / "smoke_log.txt"
+           if getattr(sys, "frozen", False)
+           else _REPO / "smoke_log.txt")
     lines: list[str] = []
     ok = True
     try:
@@ -83,15 +101,23 @@ def self_smoke() -> int:
         p = web_page()
         lines.append(f"[OK] 网页开车版: {p} ({p.stat().st_size} 字节)")
         from biobuzz_sim.match.batch import main as batch_main
-        tmp = Path(tempfile.mkdtemp()) / "smoke.jsonl"
-        rc = batch_main(["--n", "1", "--seed", "0", "--seconds", "12", "--out", str(tmp)])
-        lines.append(f"[{'OK' if rc == 0 else 'FAIL'}] 迷你比赛 1 场 rc={rc} 输出={tmp.stat().st_size if tmp.exists() else 0} 字节")
+        with tempfile.TemporaryDirectory(prefix="biobuzz_smoke_") as td:
+            tmp = Path(td) / "smoke.jsonl"
+            rc = batch_main(["--n", "1", "--seed", "0", "--seconds", "12", "--out", str(tmp)])
+            size = tmp.stat().st_size if tmp.exists() else 0
+        lines.append(f"[{'OK' if rc == 0 else 'FAIL'}] 迷你比赛 1 场 rc={rc} 输出={size} 字节")
         ok = ok and rc == 0
     except Exception:
         ok = False
         lines.append("[FAIL] 异常:\n" + traceback.format_exc())
     lines.append("=== SMOKE " + ("PASS" if ok else "FAIL") + " ===")
-    out.write_text("\n".join(lines), encoding="utf-8")
+    text = "\n".join(lines)
+    try:
+        out.write_text(text, encoding="utf-8")
+    except OSError:
+        fallback = Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "BIOBUZZ-Sim" / "smoke_log.txt"
+        fallback.parent.mkdir(parents=True, exist_ok=True)
+        fallback.write_text(text, encoding="utf-8")
     return 0 if ok else 1
 
 
@@ -139,4 +165,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    multiprocessing.freeze_support()
     raise SystemExit(main())

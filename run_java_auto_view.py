@@ -99,7 +99,8 @@ def _step_match(m, jm, bus, prev_seq, steps_per_tick, hold_ticks):
 
 
 def _build_match(cfg, seed, java_class, bus_dir, classes, visuals: bool,
-                 mode: str = "auto_only"):
+                 mode: str = "auto_only", hold_ticks: int = 1,
+                 alliance: str = "red"):
     import numpy as np
     from biobuzz_sim.javaauto.bus import SharedBus
     from biobuzz_sim.javaauto.runner import JavaMatch
@@ -109,45 +110,52 @@ def _build_match(cfg, seed, java_class, bus_dir, classes, visuals: bool,
 
     class _Null:
         def act(self, obs):
-            return {k: Action() for k in ("A", "B")}
+            keys = ("A", "B") if alliance == "red" else ("C", "D")
+            return {k: Action() for k in keys}
 
     rng = np.random.default_rng(seed)
+    opp = "blue" if alliance == "red" else "red"
     m = MatchRunner(seed=seed, visuals=visuals,
-                    policies={"red": _Null(),
-                              "blue": ScriptedPolicy("blue", rng)},
+                    policies={alliance: _Null(),
+                              opp: ScriptedPolicy(opp, rng)},
                     auto_only=(mode == "auto_only"),
-                    auto_alliance="red")
+                    auto_alliance=alliance)
     bus_dir.mkdir(parents=True, exist_ok=True)
-    jm = JavaMatch(cfg, seed, java_class, bus_dir, classes)
+    jm = JavaMatch(cfg, seed, java_class, bus_dir, classes, alliance=alliance)
     jm.attach(m.world, m)
     bus = SharedBus(bus_dir)
     bus.create()
+    ts = float(m.world.model.opt.timestep)
+    steps_per_tick = max(1, int(round(0.004 / ts)))
     jm._write_state(bus, m.world, m)
     jm._world_ref = m.world
-    jm.start_java()
+    jm.start_java(step_ms=ts * 1000.0 * steps_per_tick * max(1, int(hold_ticks)))
     return m, jm, bus, rng
 
 
 def _handoff_to_ai(m, jm, bus, rng):
     """AUTO 结束：停 Java 覆盖，用户联盟交回内置 AI。"""
     from biobuzz_sim.match.policies import ScriptedPolicy
+    jm._driving = False
     jm._java_driving = False
     jm._vx = jm._wz = 0.0
     jm._cmd_by_car = {}
     jm._write_state(bus, m.world, m)
     jm._await_java_exit(timeout=8.0)
     jm._collect_java()
-    m.policies["red"] = ScriptedPolicy("red", rng)
+    m.policies[jm.alliance] = ScriptedPolicy(jm.alliance, rng)
 
 
 def _run_gui(cfg, seed, java_class, bus_dir, classes, speed: float,
-             until: float, hold_ticks: int, mode: str = "auto_only") -> dict:
+             until: float, hold_ticks: int, mode: str = "auto_only",
+             alliance: str = "red") -> dict:
     import tkinter as tk
 
     from PIL import Image, ImageTk
 
     m, jm, bus, rng = _build_match(
-        cfg, seed, java_class, bus_dir, classes, True, mode=mode)
+        cfg, seed, java_class, bus_dir, classes, True, mode=mode,
+        hold_ticks=hold_ticks, alliance=alliance)
     w = m.world
     ts = float(w.model.opt.timestep)
     steps_per_tick = max(1, int(round(0.004 / ts)))
@@ -307,6 +315,8 @@ def _run_gui(cfg, seed, java_class, bus_dir, classes, speed: float,
                 _handoff_to_ai(m, jm, bus, rng)
                 state["handed_off"] = True
                 state["java_phase"] = False
+                _resync_clock()
+                break
             if mode != "full" and m.clock.phase != "AUTO":
                 break
             _step_once()
@@ -337,21 +347,40 @@ def _run_gui(cfg, seed, java_class, bus_dir, classes, speed: float,
         root.bind(f"<KeyPress-{i + 1}>",
                   lambda e, n=name: set_cam(n))
 
+    def _on_close():
+        state["done"] = True
+        jm.kill()
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", _on_close)
     root.after(50, tick)
-    root.mainloop()
     try:
-        renderer.close()
-    except Exception:            # noqa: BLE001
-        pass
+        root.mainloop()
+    finally:
+        jm.kill()
+        jm._collect_java()
+        try:
+            renderer.close()
+        except Exception:            # noqa: BLE001
+            pass
+        try:
+            bus.close()
+        except Exception:            # noqa: BLE001
+            pass
+        try:
+            m.close()
+        except Exception:            # noqa: BLE001
+            pass
     return {"sim_seconds": round(float(m.clock.t), 3)}
 
 
 def _run_frames(cfg, seed, java_class, bus_dir, classes, frames: int,
-                frame_dt: float, hold_ticks: int):
+                frame_dt: float, hold_ticks: int, alliance: str = "red"):
     from PIL import Image, ImageDraw, ImageFont
 
     m, jm, bus, _rng = _build_match(
-        cfg, seed, java_class, bus_dir, classes, True, mode="auto_only")
+        cfg, seed, java_class, bus_dir, classes, True, mode="auto_only",
+        hold_ticks=hold_ticks, alliance=alliance)
     w = m.world
     ts = float(w.model.opt.timestep)
     steps_per_tick = max(1, int(round(0.004 / ts)))
@@ -369,11 +398,20 @@ def _run_frames(cfg, seed, java_class, bus_dir, classes, frames: int,
                 print(f"  [帧] t={m.clock.t:5.1f}s", flush=True)
                 nxt += frame_dt
     finally:
+        jm.kill()
+        jm._collect_java()
         try:
             renderer.close()
         except Exception:        # noqa: BLE001
             pass
-        jm.kill()
+        try:
+            bus.close()
+        except Exception:        # noqa: BLE001
+            pass
+        try:
+            m.close()
+        except Exception:        # noqa: BLE001
+            pass
     return out
 
 
@@ -404,10 +442,12 @@ def main(argv=None) -> int:
         print(f"找不到 {java_path}", file=sys.stderr)
         return 2
 
+    import shutil
     import tempfile
 
     from biobuzz_sim.jarobot import port_config_check
-    from run_java_auto import _guess_class, build_shim, compile_program
+    from run_java_auto import (_detect_alliance, _guess_class, build_shim,
+                               compile_program)
 
     try:
         cfg = port_config_check(Path(args.config), java_path)
@@ -415,66 +455,71 @@ def main(argv=None) -> int:
         print(f"端口配置不合法：{exc}", file=sys.stderr)
         return 2
 
+    alliance = _detect_alliance(cfg)
     tmp = Path(tempfile.mkdtemp(prefix="ftcviz_"))
-    classes = tmp / "classes"
-    classes.mkdir()
-    ok, msg = build_shim(classes)
-    if not ok:
-        print(f"shim 编译失败：\n{msg}", file=sys.stderr)
-        return 3
-    ok, msg = compile_program(java_path, classes, classes)
-    if not ok:
-        print(f"你的程序编译失败：\n{msg}", file=sys.stderr)
-        return 3
-    main_cls = _guess_class(java_path)
-    print(f"编译通过：{main_cls}", flush=True)
+    try:
+        classes = tmp / "classes"
+        classes.mkdir()
+        ok, msg = build_shim(classes)
+        if not ok:
+            print(f"shim 编译失败：\n{msg}", file=sys.stderr)
+            return 3
+        ok, msg = compile_program(java_path, classes, classes)
+        if not ok:
+            print(f"你的程序编译失败：\n{msg}", file=sys.stderr)
+            return 3
+        main_cls = _guess_class(java_path)
+        print(f"编译通过：{main_cls}", flush=True)
 
-    if args.headless_frames > 0:
-        print(f"渲染 {args.headless_frames} 帧…", flush=True)
-        frames = _run_frames(cfg, args.seed, main_cls, tmp / "bus", classes,
-                             args.headless_frames, args.frame_dt,
-                             args.hold_ticks)
-        if not frames:
-            print("没有采到帧", file=sys.stderr)
-            return 1
-        from PIL import Image, ImageDraw, ImageFont
-        try:
-            f = ImageFont.truetype("msyh.ttc", 18)
-        except OSError:
-            f = ImageFont.load_default()
-        cols = 3
-        rows = (len(frames) + cols - 1) // cols
-        h0, w0 = frames[0][1].shape[:2]
-        sheet = Image.new("RGB", (cols * w0, rows * h0), (16, 20, 24))
-        d0 = ImageDraw.Draw(sheet)
-        for i, (t, arr) in enumerate(frames):
-            x, y = (i % cols) * w0, (i // cols) * h0
-            sheet.paste(Image.fromarray(arr), (x, y))
-            d0.text((x + 8, y + 6), f"t={t:5.1f}s", fill=(250, 230, 120),
-                    font=f)
-        out = Path(args.out)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        sheet.save(out)
-        print(f"分镜写入 {out.resolve()}")
-        if args.gif:
-            gp = Path(args.gif)
-            gp.parent.mkdir(parents=True, exist_ok=True)
-            imgs = [Image.fromarray(a) for _t, a in frames]
-            imgs[0].save(gp, save_all=True, append_images=imgs[1:],
-                         duration=int(max(args.frame_dt, 0.2) * 1000), loop=0)
-            print(f"GIF 写入 {gp.resolve()}")
+        if args.headless_frames > 0:
+            print(f"渲染 {args.headless_frames} 帧…", flush=True)
+            frames = _run_frames(cfg, args.seed, main_cls, tmp / "bus", classes,
+                                 args.headless_frames, args.frame_dt,
+                                 args.hold_ticks, alliance=alliance)
+            if not frames:
+                print("没有采到帧", file=sys.stderr)
+                return 1
+            from PIL import Image, ImageDraw, ImageFont
+            try:
+                f = ImageFont.truetype("msyh.ttc", 18)
+            except OSError:
+                f = ImageFont.load_default()
+            cols = 3
+            rows = (len(frames) + cols - 1) // cols
+            h0, w0 = frames[0][1].shape[:2]
+            sheet = Image.new("RGB", (cols * w0, rows * h0), (16, 20, 24))
+            d0 = ImageDraw.Draw(sheet)
+            for i, (t, arr) in enumerate(frames):
+                x, y = (i % cols) * w0, (i // cols) * h0
+                sheet.paste(Image.fromarray(arr), (x, y))
+                d0.text((x + 8, y + 6), f"t={t:5.1f}s", fill=(250, 230, 120),
+                        font=f)
+            out = Path(args.out)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            sheet.save(out)
+            print(f"分镜写入 {out.resolve()}")
+            if args.gif:
+                gp = Path(args.gif)
+                gp.parent.mkdir(parents=True, exist_ok=True)
+                imgs = [Image.fromarray(a) for _t, a in frames]
+                imgs[0].save(gp, save_all=True, append_images=imgs[1:],
+                             duration=int(max(args.frame_dt, 0.2) * 1000), loop=0)
+                print(f"GIF 写入 {gp.resolve()}")
+            return 0
+
+        mode = "full" if args.mode == "full" else "auto_only"
+        until = args.until
+        if until is None:
+            until = 158.0 if mode == "full" else 30.0
+        print("打开实时窗口…（关闭窗口即结束）", flush=True)
+        print(f"mode={mode}  until={until:g}s  speed={args.speed:g}×", flush=True)
+        res = _run_gui(cfg, args.seed, main_cls, tmp / "bus", classes,
+                       args.speed, until, args.hold_ticks, mode=mode,
+                       alliance=alliance)
+        print(f"结束：sim={res['sim_seconds']}s")
         return 0
-
-    mode = "full" if args.mode == "full" else "auto_only"
-    until = args.until
-    if until is None:
-        until = 158.0 if mode == "full" else 30.0
-    print("打开实时窗口…（关闭窗口即结束）", flush=True)
-    print(f"mode={mode}  until={until:g}s  speed={args.speed:g}×", flush=True)
-    res = _run_gui(cfg, args.seed, main_cls, tmp / "bus", classes,
-                   args.speed, until, args.hold_ticks, mode=mode)
-    print(f"结束：sim={res['sim_seconds']}s")
-    return 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

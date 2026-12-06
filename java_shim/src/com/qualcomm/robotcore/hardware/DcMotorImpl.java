@@ -7,6 +7,7 @@ public class DcMotorImpl implements DcMotor {
     private final int index;
     private double power = 0.0;
     private boolean inverted = false;
+    private double encoderOffset = 0.0;
 
     public DcMotorImpl(String name, int index) {
         this.name = name;
@@ -15,6 +16,9 @@ public class DcMotorImpl implements DcMotor {
 
     @Override
     public void setPower(double p) {
+        if (Double.isNaN(p)) {
+            p = 0.0;
+        }
         this.power = Math.max(-1.0, Math.min(1.0, p));
         MotorBus.write(index, inverted ? -this.power : this.power);
     }
@@ -27,6 +31,7 @@ public class DcMotorImpl implements DcMotor {
     @Override
     public void setDirection(Direction d) {
         this.inverted = (d == Direction.REVERSE);
+        MotorBus.write(index, inverted ? -this.power : this.power);
     }
 
     @Override
@@ -36,11 +41,17 @@ public class DcMotorImpl implements DcMotor {
 
     @Override
     public double getCurrentPosition() {
-        return MotorBus.position(index);
+        double raw = MotorBus.position(index) - encoderOffset;
+        return inverted ? -raw : raw;
     }
 
     @Override
-    public void setMode(RunMode mode) { /* 模拟器不区分模式 */ }
+    public void setMode(RunMode mode) {
+        if (mode == RunMode.STOP_AND_RESET_ENCODER) {
+            encoderOffset = MotorBus.position(index);
+            setPower(0.0);
+        }
+    }
 
     @Override
     public void setZeroPowerBehavior(ZeroPowerBehavior b) { /* 忽略 */ }

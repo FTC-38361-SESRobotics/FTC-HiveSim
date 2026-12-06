@@ -58,13 +58,23 @@ def _load(path: Path, fmt: str,
           alliance_override: Optional[str] = None) -> AutoProgram:
     if not alliance_override:
         return load_auto(path, fmt=fmt)
-    raw = dict(parse_text(path.read_text(encoding="utf-8"), fmt))
+    try:
+        parsed = parse_text(path.read_text(encoding="utf-8"), fmt)
+    except OSError as exc:
+        from .errors import AutoIssue
+        raise AutoLoadError([AutoIssue("", "io", f"无法读取：{exc}")], str(path)) from exc
+    if not isinstance(parsed, dict):
+        issues = validate(parsed)
+        raise AutoLoadError(issues, str(path))
+    raw = dict(parsed)
     raw["alliance"] = alliance_override
     target_keys = ("A", "B") if alliance_override == "red" else ("C", "D")
-    new_robots = {}
-    for i, (_, value) in enumerate(sorted(raw.get("robots", {}).items())[:2]):
-        new_robots[target_keys[i]] = value
-    raw["robots"] = new_robots
+    robots_raw = raw.get("robots")
+    if isinstance(robots_raw, dict):
+        new_robots = {}
+        for i, (_, value) in enumerate(sorted(robots_raw.items())[:2]):
+            new_robots[target_keys[i]] = value
+        raw["robots"] = new_robots
     issues = validate(raw)
     if issues:
         raise AutoLoadError(issues, str(path))
@@ -146,8 +156,8 @@ def main(argv: Optional[list] = None) -> int:
             print(f"  {issue}")
         return 2
 
-    if args.alliance and prog.alliance != args.alliance:
-        print(f"提示：文件联盟是 {args.alliance}，已在内存中覆盖（未写回文件）")
+    if args.alliance:
+        print(f"提示：已在内存中将联盟覆盖为 {args.alliance}（未写回文件）")
 
     auto, match = _run(prog, args.seed, run_mode)
 

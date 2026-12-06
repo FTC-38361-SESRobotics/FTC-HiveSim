@@ -245,7 +245,7 @@ def summarize(rows: List[dict], wall_s: Optional[float] = None) -> dict:
     for r in rows:
         wins[r["winner"]] += 1
     cand_side = rows[0].get("candidate_side", "red")
-    cand_wins = sum(1 for r in rows if r["winner"] == cand_side)
+    cand_wins = sum(1 for r in rows if r["winner"] == _cand_side_of(r))
     diffs = [_cand_metrics(r)[2] for r in rows]
     out = {
         "n": n,
@@ -261,7 +261,7 @@ def summarize(rows: List[dict], wall_s: Optional[float] = None) -> dict:
         "opponent_score_mean": round(mean([_cand_metrics(r)[1] for r in rows]), 2),
         "candidate_rp_mean": round(mean([
             r["cand"]["rp"] if r.get("cand")
-            else r[cand_side]["rp"] for r in rows]), 3),
+            else r[_cand_side_of(r)]["rp"] for r in rows]), 3),
         "cand_score_diff": paired_ci(diffs),
         "red_mean": round(mean([r["red"]["score"] for r in rows]), 2),
         "blue_mean": round(mean([r["blue"]["score"] for r in rows]), 2),
@@ -299,6 +299,13 @@ def _cand_metrics(row: dict) -> tuple:
     return me, opp, me - opp
 
 
+def _side_metrics(row: dict, side: str) -> tuple:
+    """按指定 side 取 (己方分, 对手分, 分差)。"""
+    me = row[side]["score"]
+    opp = row["blue" if side == "red" else "red"]["score"]
+    return me, opp, me - opp
+
+
 def compare(base_rows: List[dict], cand_rows: List[dict]) -> dict:
     """按 seed 对齐，逐场求差值 + 95% CI。
 
@@ -311,39 +318,40 @@ def compare(base_rows: List[dict], cand_rows: List[dict]) -> dict:
     if not seeds:
         return {"error": "两组没有共同 seed"}
 
-    def deltas(getter):
-        return [getter(cand[s]) - getter(base[s]) for s in seeds]
-
-    side = _cand_side_of(cand_rows[0]) if cand_rows else "red"
+    side = _cand_side_of(cand[seeds[0]])
     out = {"n": len(seeds), "seeds": seeds,
            "candidate_side": side, "metrics": {}}
 
-    specs = {
-        "cand_score": lambda r: _cand_metrics(r)[0],
-        "opp_score": lambda r: _cand_metrics(r)[1],
-        "cand_score_diff": lambda r: _cand_metrics(r)[2],
-        "red_score": lambda r: r["red"]["score"],
-        "blue_score": lambda r: r["blue"]["score"],
-        "rp_total": lambda r: r["rp_total"],
-        "tips": lambda r: r["tips"],
-        "stuck": lambda r: r["stuck"],
-        "fouls": lambda r: r["fouls"],
+    # 按每场候选的实际阵营对齐基线，避免 base(both→red) 与 cand(blue) 错位比较
+    paired_specs = {
+        "cand_score": lambda c, b: _side_metrics(c, _cand_side_of(c))[0] - _side_metrics(b, _cand_side_of(c))[0],
+        "opp_score": lambda c, b: _side_metrics(c, _cand_side_of(c))[1] - _side_metrics(b, _cand_side_of(c))[1],
+        "cand_score_diff": lambda c, b: _side_metrics(c, _cand_side_of(c))[2] - _side_metrics(b, _cand_side_of(c))[2],
+        "red_score": lambda c, b: c["red"]["score"] - b["red"]["score"],
+        "blue_score": lambda c, b: c["blue"]["score"] - b["blue"]["score"],
+        "rp_total": lambda c, b: c["rp_total"] - b["rp_total"],
+        "tips": lambda c, b: c["tips"] - b["tips"],
+        "stuck": lambda c, b: c["stuck"] - b["stuck"],
+        "fouls": lambda c, b: c["fouls"] - b["fouls"],
     }
-    for name, getter in specs.items():
-        out["metrics"][name] = paired_ci(deltas(getter))
+    for name, fn in paired_specs.items():
+        out["metrics"][name] = paired_ci([fn(cand[s], base[s]) for s in seeds])
 
-    # 候选方在「自己的那些场次」里的头对头表现
-    h2h = [_cand_metrics(r)[2] for r in cand_rows]
+    # 候选方在「对齐种子」里的头对头表现
+    paired_cand = [cand[s] for s in seeds]
+    h2h = [_cand_metrics(r)[2] for r in paired_cand]
     out["head_to_head"] = paired_ci(h2h)
-    out["candidate_wins"] = sum(1 for r in cand_rows
+    out["candidate_wins"] = sum(1 for r in paired_cand
                                 if r["winner"] == _cand_side_of(r))
-    out["candidate_win_rate"] = round(out["candidate_wins"] / len(cand_rows), 3) \
-        if cand_rows else 0.0
+    out["candidate_win_rate"] = round(out["candidate_wins"] / len(paired_cand), 3) \
+        if paired_cand else 0.0
 
     better = sum(1 for s in seeds
-                 if _cand_metrics(cand[s])[2] > _cand_metrics(base[s])[2])
+                 if _side_metrics(cand[s], _cand_side_of(cand[s]))[2]
+                 > _side_metrics(base[s], _cand_side_of(cand[s]))[2])
     worse = sum(1 for s in seeds
-                if _cand_metrics(cand[s])[2] < _cand_metrics(base[s])[2])
+                if _side_metrics(cand[s], _cand_side_of(cand[s]))[2]
+                < _side_metrics(base[s], _cand_side_of(cand[s]))[2])
     out["cand_better"] = {"better": better, "worse": worse,
                           "same": len(seeds) - better - worse}
     return out
@@ -378,7 +386,7 @@ def _git_rev(root: Path) -> str:
         return subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
                               capture_output=True, text=True, timeout=10
                               ).stdout.strip() or "unknown"
-    except BaseException:                         # noqa: BLE001
+    except (OSError, subprocess.SubprocessError):
         return "unknown"
 
 
@@ -388,7 +396,7 @@ def build_snapshot(payload: dict, params: PolicyParams,
     try:
         import mujoco
         mj = mujoco.__version__
-    except BaseException:                         # noqa: BLE001
+    except ImportError:
         mj = "unknown"
     return {
         "kind": "biobuzz.eval/1",
@@ -428,7 +436,8 @@ def main(argv: Optional[list] = None) -> int:
     ap.add_argument("--opponent", default="scripted_v020",
                     help="对手策略；单边替换时作用于非候选那一边。"
                          "可选：scripted_v020 / counter_blocker / "
-                         "counter_poacher / counter_mix")
+                         "counter_poacher / counter_mix / counter_utility / "
+                         "baseline / aggressive / feeder / greedy / searcher")
     ap.add_argument("--compare", default=None,
                     help="与已有的 baseline JSON 做配对比较")
     ap.add_argument("--seconds", type=float, default=None,
@@ -449,7 +458,7 @@ def main(argv: Optional[list] = None) -> int:
         print("\n提示：--candidate-side both 时两队都用候选参数，"
               "看 red/blue 均分；要做「候选 vs 基线」对战请用 "
               "--candidate-side red 或 blue。")
-    else:
+    elif summary.get("n", 0) > 0:
         opp_side = "blue" if side == "red" else "red"
         print(f"\n单边替换：候选 = {side}（对手 = {opp_side}，"
               f"策略 {args.opponent}）")
@@ -467,13 +476,9 @@ def main(argv: Optional[list] = None) -> int:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
         print(f"逐场写入 {p}")
 
+    snap = None
     if args.out:
         snap = build_snapshot(payload, params, args.seed, args.jobs, root, side)
-        p = Path(args.out)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(snap, ensure_ascii=False, indent=2),
-                     encoding="utf-8")
-        print(f"快照写入 {p}")
 
     if args.compare:
         base = json.loads(Path(args.compare).read_text(encoding="utf-8"))
@@ -482,6 +487,9 @@ def main(argv: Optional[list] = None) -> int:
             print(f"{args.compare}: 没有 matches 明细，无法配对比较")
             return 2
         cmp = compare(base_rows, payload["matches"])
+        if "error" in cmp:
+            print(f"\n配对比较失败：{cmp['error']}")
+            return 2
         print(f"\n配对比较（candidate − baseline，按 seed 对齐；"
               f"候选方 = {cmp['candidate_side']}）")
         for name, ci in cmp["metrics"].items():
@@ -493,12 +501,16 @@ def main(argv: Optional[list] = None) -> int:
         print(f"  分差更好 / 更差 / 持平: "
               f"{cmp['cand_better']['better']} / {cmp['cand_better']['worse']} / "
               f"{cmp['cand_better']['same']}")
-        if args.out:
-            snap = json.loads(Path(args.out).read_text(encoding="utf-8"))
+        if snap is not None:
             snap["compare_to"] = args.compare
             snap["compare"] = cmp
-            Path(args.out).write_text(
-                json.dumps(snap, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    if args.out and snap is not None:
+        p = Path(args.out)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(snap, ensure_ascii=False, indent=2),
+                     encoding="utf-8")
+        print(f"快照写入 {p}")
     return 0
 
 
