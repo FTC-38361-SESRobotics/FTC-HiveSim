@@ -1,0 +1,125 @@
+{
+  "parts": {
+    "frame": {
+      "file": "frame.obj",
+      "faces": 80000,
+      "verts": 39352,
+      "extents_m": [
+        0.45500000000000357,
+        0.4550000000000003,
+        0.3150000000000009
+      ],
+      "origin_in_robot_m": [
+        0.0,
+        0.0,
+        0.052
+      ],
+      "faces_before_decimate": 136300,
+      "lod": "voxel:0.005"
+    },
+    "intake": {
+      "file": "intake.obj",
+      "faces": 3268,
+      "verts": 2943,
+      "extents_m": [
+        0.086657333,
+        0.19785010500000003,
+        0.09112007400000001
+      ],
+      "origin_in_robot_m": [
+        0.185,
+        -0.009,
+        0.088
+      ],
+      "faces_before_decimate": 9330,
+      "lod": "raw"
+    },
+    "launcher": {
+      "file": "launcher.obj",
+      "faces": 2223,
+      "verts": 2119,
+      "extents_m": [
+        0.10265000199999999,
+        0.157474262,
+        0.122277679
+      ],
+      "origin_in_robot_m": [
+        -0.04,
+        -0.005,
+        0.172
+      ],
+      "faces_before_decimate": 7730,
+      "lod": "raw"
+    },
+    "wheel_LF": {
+      "file": "wheel_LF.obj",
+      "faces": 513,
+      "verts": 515,
+      "extents_m": [
+        0.09946594999999997,
+        0.057999999999999996,
+        0.057550000000000004
+      ],
+      "origin_in_robot_m": [
+        0.105,
+        0.2075,
+        0.052
+      ],
+      "faces_before_decimate": 1315,
+      "lod": "raw"
+    },
+    "wheel_RF": {
+      "file": "wheel_RF.obj",
+      "faces": 1041,
+      "verts": 1005,
+      "extents_m": [
+        0.09414974999999998,
+        0.05439408799999998,
+        0.064790018
+      ],
+      "origin_in_robot_m": [
+        0.105,
+        -0.2075,
+        0.052
+      ],
+      "faces_before_decimate": 2424,
+      "lod": "raw"
+    },
+    "wheel_LB": {
+      "file": "wheel_LB.obj",
+      "faces": 828,
+      "verts": 824,
+      "extents_m": [
+        0.098920006,
+        0.057999999999999996,
+        0.061179415
+      ],
+      "origin_in_robot_m": [
+        -0.153,
+        0.2075,
+        0.052
+      ],
+      "faces_before_decimate": 2500,
+      "lod": "raw"
+    },
+    "wheel_RB": {
+      "file": "wheel_RB.obj",
+      "faces": 2071,
+      "verts": 2008,
+      "extents_m": [
+        0.07065402200000001,
+        0.05788800000000002,
+        0.045950001000000004
+      ],
+      "origin_in_robot_m": [
+        -0.153,
+        -0.2075,
+        0.052
+      ],
+      "faces_before_decimate": 4359,
+      "lod": "raw"
+    }
+  },
+  "notes": "Spatial face clustering from goBILDA STEP; frame uses voxel LOD to heal CAD face islands.",
+  "frame_voxel_pitch_m": 0.005
+}

@@ -1,19 +1,18 @@
-# BIOBUZZ 我方机器人配置（16×16×16 in / 7 kg / 麦轮 / 飞轮）
-# 后续替换真实机器人：改 urdf 路径与下面的参数即可，代码不用改。
-name: "placeholder_bot"
+# goBILDA StarterBot Mecanum（BIOBUZZ）能力参数 — CAD / 官方规格
+name: "gobilda_starterbot_mecanum"
 urdf: "placeholder_bot.urdf"
-drive_type: "mecanum"           # 全向麦轮
-chassis_in: [16, 16, 16]
-mass_kg: 7.0
-max_speed_m_s: 2.5
-max_accel_m_s2: 3.5
+drive_type: "mecanum"
+chassis_in: [15.1, 17.8, 12.2]
+mass_kg: 12.5
+max_speed_m_s: 1.70
+max_accel_m_s2: 2.4
 turn_rate_rad_s: 4.0
-wheel_radius_in: 2.0            # 4 in 直径
-wheelbase_in: 12.0
-track_in: 14.0
+wheel_radius_in: 2.047          # 104 mm
+wheelbase_in: 10.16
+track_in: 16.34
 control_limit: 4
 can_shoot_hive: true
-can_shoot_flower: false         # 我方不具备投花能力
+can_shoot_flower: false
 can_place_garden: true
 intake:
   enabled: true
@@ -21,11 +20,11 @@ intake:
   carry_slots: 4
 shooter:
   type: "flywheel"
-  launch_height_in: 25.0
-  launch_forward_in: 0.0
-  launch_side_in: 0.0
+  launch_height_in: 6.77        # CAD Hogback 中心
+  launch_forward_in: -1.57
+  launch_side_in: -0.2
   exit_speed_m_s: 10.0
-  launch_angle_deg: 30.0
-  spin_rpm: 0.0
+  launch_angle_deg: 37.0
+  spin_rpm: 2680.0
   spread_deg: 1.0
 color: [1.0, 0.0, 0.0, 1.0]

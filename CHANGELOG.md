@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.8.2 — 2026-12-06
+
+### StarterBot 资产与工具
+
+- goBILDA StarterBot（mecanum）公开资产：HARDWARE.md + 降面 meshes/parts
+- 转换/分件工具：`tools/convert_starterbot_step.py`、`tools/build_starterbot_parts.py`
+- 可选端口表示例：`examples/java/robot_config_starterbot_A.yaml`（内置 OpMode 仍用 robot_config_A）
+- 忽略 CAD 源/预览中间产物，公开仓不进 STEP/ZIP
+
+### 验证
+- 单元冒烟：麦轮 / 手动驾驶 / 花筒占用相关用例通过
+- 基于远程 v0.8.1（含 Java AUTO 修复）叠加
 ## v0.8.0 — 2026-12-06
 
 ### 可玩性：开车、投球、HIVE 下方

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "biobuzz-sim"
-version = "0.8.1"
+version = "0.8.2"
 description = "BIOBUZZ HIVE simulator (unofficial)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -37,6 +37,11 @@ biobuzz_sim = [
     "assets/field/step/*.obj",
     "assets/field/hive_lo/*.obj",
     "assets/robots/placeholder_bot/*",
+    "assets/robots/gobilda_starterbot_mecanum/*.md",
+    "assets/robots/gobilda_starterbot_mecanum/*.txt",
+    "assets/robots/gobilda_starterbot_mecanum/meshes/*",
+    "assets/robots/gobilda_starterbot_mecanum/meshes/parts/*",
+    "assets/robots/gobilda_starterbot_mecanum/docs/example-code/*",
 ]
 
 [tool.pytest.ini_options]

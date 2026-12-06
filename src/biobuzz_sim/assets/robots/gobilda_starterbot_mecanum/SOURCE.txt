@@ -1,0 +1,4 @@
+Source: goBILDA FTC StarterBot with Mecanum Wheels (BIOBUZZ 2026-2027)
+CAD ZIP: https://www.gobilda.com/content/step_files/3200-2627-0004.zip
+Product page: https://www.gobilda.com/ftc-starterbot-with-mecanum-wheels-resource-guide-2026-2027/
+License: goBILDA / Base 10 Assets CAD for FTC team use; redistribute only under their terms. This repo ships a decimated visual OBJ derived for simulation.

@@ -30,3 +30,11 @@ _rnd.png
 classes/
 smoke_log.txt
 *.spec
+
+# goBILDA CAD 源 / 中间产物（体积大；公开仓只留 decimated meshes/parts）
+src/biobuzz_sim/assets/robots/gobilda_starterbot_mecanum/cad_src/
+src/biobuzz_sim/assets/robots/gobilda_starterbot_mecanum/*.zip
+src/biobuzz_sim/assets/robots/gobilda_starterbot_mecanum/meshes/_raw*
+src/biobuzz_sim/assets/robots/gobilda_starterbot_mecanum/preview/
+src/biobuzz_sim/assets/robots/gobilda_starterbot_mecanum/docs/*.pdf
+src/biobuzz_sim/assets/robots/gobilda_starterbot_mecanum/docs/*.zip

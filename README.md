@@ -121,6 +121,12 @@ python run_auto.py examples/auto/red_2bot.json --seed 7 --full     # 整场
 
 ## 历史版本
 
+### v0.8.2
+- StarterBot：公开 CAD 降面部件、HARDWARE 对照、转换工具
+
+### v0.8.1
+- 远程 Java AUTO / GUI / 性能修复合入
+
 ### v0.8.0
 - 手动麦轮与 AI 同一套底盘；换场刹停；投球高抛，打不进不投
 - HIVE 下方四角腿有碰撞，通道人手和 AI 都能过

@@ -1,0 +1,24 @@
+{
+  "faces": 12000,
+  "verts": 5853,
+  "extents_m": [
+    0.48637988532830667,
+    0.45632000000000006,
+    0.3763022778566845
+  ],
+  "bounds": [
+    [
+      -0.24318994266415334,
+      -0.22816000000000003,
+      0.0
+    ],
+    [
+      0.24318994266415334,
+      0.22816000000000003,
+      0.3763022778566845
+    ]
+  ],
+  "method": "voxel_mc_8mm_scaled",
+  "source_step": "3200-2627-0004.step",
+  "out": "src\\biobuzz_sim\\assets\\robots\\gobilda_starterbot_mecanum\\meshes\\body_vis.obj"
+}
