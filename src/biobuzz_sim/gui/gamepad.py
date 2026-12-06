@@ -2,33 +2,33 @@
 from __future__ import annotations
 
 import ctypes
-import ctypes.wintypes as wt
+import sys
 from typing import Optional, Tuple
 
-
-class _XINPUT_GAMEPAD(ctypes.Structure):
-    _fields_ = [
-        ("wButtons", wt.WORD),
-        ("bLeftTrigger", wt.BYTE),
-        ("bRightTrigger", wt.BYTE),
-        ("sThumbLX", wt.SHORT),
-        ("sThumbLY", wt.SHORT),
-        ("sThumbRX", wt.SHORT),
-        ("sThumbRY", wt.SHORT),
-    ]
-
-
-class _XINPUT_STATE(ctypes.Structure):
-    _fields_ = [("dwPacketNumber", wt.DWORD), ("Gamepad", _XINPUT_GAMEPAD)]
-
-
 _xinput = None
-for _name in ("xinput1_4", "xinput1_3", "xinput9_1_0"):
-    try:
-        _xinput = ctypes.WinDLL(_name)
-        break
-    except OSError:
-        continue
+if sys.platform == "win32":
+    import ctypes.wintypes as wt
+
+    class _XINPUT_GAMEPAD(ctypes.Structure):
+        _fields_ = [
+            ("wButtons", wt.WORD),
+            ("bLeftTrigger", wt.BYTE),
+            ("bRightTrigger", wt.BYTE),
+            ("sThumbLX", wt.SHORT),
+            ("sThumbLY", wt.SHORT),
+            ("sThumbRX", wt.SHORT),
+            ("sThumbRY", wt.SHORT),
+        ]
+
+    class _XINPUT_STATE(ctypes.Structure):
+        _fields_ = [("dwPacketNumber", wt.DWORD), ("Gamepad", _XINPUT_GAMEPAD)]
+
+    for _name in ("xinput1_4", "xinput1_3", "xinput9_1_0"):
+        try:
+            _xinput = ctypes.WinDLL(_name)
+            break
+        except (OSError, AttributeError):
+            continue
 
 
 def _axis(v: int, dead: float = 0.18) -> float:

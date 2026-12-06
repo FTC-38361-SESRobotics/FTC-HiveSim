@@ -4,7 +4,7 @@
 HIVE 投球 / 翻转沙盒 + 4 台机器人 AI 对打的完整比赛模式。
 """
 
-__version__ = "0.2.0"
+__version__ = "0.8.0"
 
 from .paths import assets_dir  # noqa: F401
 
