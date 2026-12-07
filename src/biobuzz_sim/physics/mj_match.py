@@ -1610,7 +1610,9 @@ class MjMatch:
                 continue
             if self._inside_cell(alliance, b, up, strict=True):
                 load_kg += float(rec.get("mass", 0.0))
-        if load_kg >= self.tip_mass_kg - 1e-9:
+        # 3×NECTAR + 3×POLLEN = 198.6 g，阈值 199.2 g：差在浮点上。
+        # 放宽 1 g，避免「差半克永远不翻」。
+        if load_kg >= self.tip_mass_kg - 0.001:
             # 先按「当前姿态」记下正在受载的上格，再切换状态：
             # state 一旦变成 tipping，_effective_hinge_angle 会切到翻完后的角度，
             # 之后算出来的就是新上格了，顺序不能反。

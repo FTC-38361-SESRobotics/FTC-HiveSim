@@ -122,6 +122,10 @@ python run_auto.py examples/auto/red_2bot.json --seed 7 --full     # 整场
 
 ## 历史版本
 
+### v0.8.5
+
+- 投篮仰角偏好 66° + TIP 阈值 1 g 容差；AutoShoot / DualShoot 再出 LEAVE+TIP ≈26
+
 ### v0.8.4
 
 - SDK12 shim 底 + StarterBot 物理回迁、花园可达、web 脱敏、开环 AUTO 重标定

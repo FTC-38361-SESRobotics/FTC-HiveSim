@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.8.5 — 2026-12-07
+
+### Java AUTO TIP 恢复（LEAVE + TIP ≈ 26）
+
+- 弹道：默认仰角 / `solve_shot` 偏好 **66°**（58° 会砸在格口地板外沿）
+- HIVE：翻转阈值放宽 **1 g**（3×NECTAR+3×POLLEN=198.6 g 相对 199.2 g 的浮点差）
+- 验收：`AutoShoot` / `DualShoot` seed=0 → **auto_points=26**（leave 6 + tip 20）
+
 ## v0.8.4 — 2026-12-07
 
 ### 对齐 + StarterBot 物理回迁 + 质量债

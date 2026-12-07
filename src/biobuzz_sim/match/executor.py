@@ -28,7 +28,7 @@ INTAKE_Z_MAX = 0.28        # m，相对车体高度上限
 STANCE_TOL = 0.30          # m，允许开火的站位误差
 AIM_TOL_DEG = 9.0          # 朝向误差
 FIRE_INTERVAL = 0.62       # s，同联盟两车共用的出手间隔（防止格口抢球）
-SHOT_PITCH_DEG = 58.0      # 默认仰角（高抛进格）；实际出手走弹道求解
+SHOT_PITCH_DEG = 66.0      # 默认仰角；58° 会砸在格口地板外沿，65°+ 才进格
 SHOT_SPEED_MIN, SHOT_SPEED_MAX = 3.2, 11.0
 AIM_SIGMA_DEG = 0.12       # 仅 AI 轻微散布；人手炮台为 0
 PICKUP_R = 0.5 * (INTAKE_X0 + INTAKE_X1)
@@ -54,14 +54,14 @@ def solve_shot(dh: float, h: float,
                g: float = 9.81) -> Optional[Tuple[float, float]]:
     """水平距 dh、升高 h → (pitch_rad, speed)；无可行解则 None。
 
-    只用真实 dh（不做虚拟加距）。优先高抛 54–68°。
+    只用真实 dh（不做虚拟加距）。优先 64–68°：更低仰角会撞格口地板外沿。
     """
     dh = float(dh)
     h = float(h)
     if dh < SHOT_DH_MIN - 1e-6 or dh > SHOT_DH_MAX + 1e-6:
         return None
     best = None
-    for deg in range(54, 70):
+    for deg in range(54, 72):
         th = math.radians(float(deg))
         denom = dh * math.tan(th) - h
         if denom < 0.10:
@@ -76,9 +76,10 @@ def solve_shot(dh: float, h: float,
         if v < SHOT_SPEED_MIN or v > SHOT_SPEED_MAX:
             continue
         z_apex = (v * math.sin(th)) ** 2 / (2.0 * g)
-        score = (abs(deg - 58.0) * 0.07 + abs(v - 6.5) * 0.05
-                 + max(0.0, z_apex - h - 0.55) * 0.22
-                 + max(0.0, 56.0 - deg) * 0.4)
+        # 偏好 66° 附近；惩罚过低仰角（撞唇）与过高（浪费）
+        score = (abs(deg - 66.0) * 0.08 + abs(v - 5.6) * 0.05
+                 + max(0.0, z_apex - h - 0.70) * 0.18
+                 + max(0.0, 64.0 - deg) * 0.55)
         if best is None or score < best[0]:
             best = (score, th, v)
     if best is None:
