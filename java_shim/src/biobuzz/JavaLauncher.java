@@ -1,6 +1,7 @@
 package biobuzz;
 
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
+import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.MotorBus;
 import com.qualcomm.robotcore.util.SharedBus;
@@ -46,6 +47,7 @@ public final class JavaLauncher {
         fillInt(HardwareMap.MOTOR_INDEX, ports.get("motor_index"));
         fillInt(HardwareMap.SERVO_INDEX, ports.get("servo_index"));
         fillInt(HardwareMap.SENSOR_INDEX, ports.get("sensor_index"));
+        fillBool(HardwareMap.MOTOR_INVERTED, ports.get("motor_inverted"));
 
         int nMotor = (int) num(ports.get("n_motor"));
         int nServo = (int) num(ports.get("n_servo"));
@@ -60,17 +62,20 @@ public final class JavaLauncher {
         Constructor<?> ctor = cls.getDeclaredConstructor();
         ctor.setAccessible(true);
         Object opmode = ctor.newInstance();
-        if (!(opmode instanceof LinearOpMode)) {
-            System.err.println("[ERROR] " + mainClass
-                + " 不是 LinearOpMode 的子类");
-            System.exit(3);
-        }
-        LinearOpMode mode = (LinearOpMode) opmode;
-        mode.initForSim(bus, nMotor, nServo);
 
         int exitCode = 0;
         try {
-            mode.runOpMode();
+            if (opmode instanceof LinearOpMode) {
+                LinearOpMode mode = (LinearOpMode) opmode;
+                mode.initForSim(bus, nMotor, nServo);
+                mode.runOpMode();
+            } else if (opmode instanceof OpMode) {
+                runIterative((OpMode) opmode, bus, nMotor, nServo);
+            } else {
+                System.err.println("[ERROR] " + mainClass
+                    + " 既不是 LinearOpMode 也不是 OpMode 的子类");
+                Runtime.getRuntime().halt(3);
+            }
             bus.commit(MotorBus.power, MotorBus.servo, true);
             System.out.println("[OK] 程序正常结束");
             System.out.flush();
@@ -88,6 +93,32 @@ public final class JavaLauncher {
         Runtime.getRuntime().halt(exitCode);
     }
 
+    /**
+     * 迭代式 {@link OpMode} 的模拟生命周期（模拟器没有 Driver Station 按钮，
+     * 固定走 init → init_loop×3 → start → loop×N → stop）。
+     *
+     * <p>每轮先跑用户回调再 {@code stepOnce()} 提交功率并等模拟器走一步 ——
+     * 与 LinearOpMode 里 {@code sleep()} 的步进节奏一致。
+     * AUTO 结束（opmode_active=0）或程序调 requestOpModeStop 后退出循环。
+     */
+    private static void runIterative(OpMode mode, SharedBus bus,
+                                     int nMotor, int nServo)
+            throws Exception {
+        mode.initForSim(bus, nMotor, nServo);
+        mode.init();
+        for (int i = 0; i < 3; i++) {
+            mode.init_loop();
+            mode.stepOnce();
+        }
+        mode.markStart();
+        mode.start();
+        while (!mode.isStopRequested()) {
+            mode.loop();
+            mode.stepOnce();
+        }
+        mode.stop();
+    }
+
     @SuppressWarnings("unchecked")
     private static void fill(Map<String, String> dst, Object src) {
         if (!(src instanceof Map)) return;
@@ -103,6 +134,15 @@ public final class JavaLauncher {
         for (Map.Entry<String, Object> e
                 : ((Map<String, Object>) src).entrySet()) {
             dst.put(e.getKey(), (int) num(e.getValue()));
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void fillBool(Map<String, Boolean> dst, Object src) {
+        if (!(src instanceof Map)) return;
+        for (Map.Entry<String, Object> e
+                : ((Map<String, Object>) src).entrySet()) {
+            dst.put(e.getKey(), Boolean.valueOf(String.valueOf(e.getValue())));
         }
     }
 

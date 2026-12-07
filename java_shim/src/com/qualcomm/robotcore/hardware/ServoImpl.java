@@ -41,5 +41,13 @@ public class ServoImpl implements Servo {
     public Direction getDirection() { return direction; }
 
     @Override
+    public void scaleRange(double min, double max) {
+        if (min >= max) {
+            throw new IllegalArgumentException("min must be less than max");
+        }
+        // shim 简化：只记录区间，setPosition 仍按 0..1 直通总线
+    }
+
+    @Override
     public String getDeviceName() { return name; }
 }

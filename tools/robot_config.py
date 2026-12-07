@@ -47,6 +47,7 @@ for _car in ("A", "B", "C", "D"):
     SENSOR_PORTS[f"sensor_{_car}_color"] = "color"
     SENSOR_PORTS[f"sensor_{_car}_touch"] = "touch"
     SENSOR_PORTS[f"imu_{_car}"] = "imu"
+    SENSOR_PORTS[f"sensor_{_car}_pinpoint"] = "pinpoint"
 
 SECTIONS = ("motors", "servos", "sensors")
 
@@ -83,6 +84,8 @@ _CLASS_TO_SECTION = {
     "AnalogInput": "sensors",
     "IMU": "sensors",
     "BNO055IMU": "sensors",
+    "GoBildaPinpointDriver": "sensors",
+    "Limelight3A": "sensors",
 }
 
 
@@ -161,6 +164,10 @@ def validate(cfg) -> List[str]:
                     elif kind != expect_kind:
                         issues.append(f"{where}: kind={kind!r} 与端口 {sim} "
                                       f"的实际类别 {expect_kind!r} 不符")
+                    if "inverted" in spec and not isinstance(
+                            spec["inverted"], bool):
+                        issues.append(f"{where}: inverted 必须是布尔值"
+                                      f"（true=接线反了），当前 {spec['inverted']!r}")
             else:
                 if sim not in SENSOR_PORTS:
                     issues.append(f"{where}: sim={sim!r} 不是合法的传感器端口")

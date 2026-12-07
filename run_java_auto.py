@@ -56,14 +56,39 @@ def find_jdk() -> Optional[Path]:
 
 def compile_program(java: Path, shim_classes: Path,
                     out_dir: Path) -> Tuple[bool, str]:
-    """用 shim 编译用户程序。**必须 -encoding UTF-8**（中文注释会炸）。"""
+    """用 shim 编译用户程序。**必须 -encoding UTF-8**（中文注释会炸）。
+
+    2026-12-08 起加 ``-sourcepath``：主文件所在目录及其 ``<root>/org``、
+    ``<root>/com`` 子目录都当作源码根，同包依赖（如 PlayCore.java、
+    RobotBB.java）会被 javac 自动找到并编译 —— 适配 TeamCode 这种
+    多文件工程，不用再手工把整个目录喂给 javac。
+    """
     from biobuzz_sim.javaauto.env import find_jdk, javac_executable
     jdk = find_jdk()
     if jdk is None:
         return False, "找不到 JDK，请先运行 tools/env_check_java.py"
     javac = javac_executable(jdk)
+    parent = java.resolve().parent
+    # 源码根：文件所在目录；若在包目录树里（…/org/… 或 …/com/…），
+    # 再把包树根加进 sourcepath，让跨包引用也能解析。
+    srcpath = [str(parent)]
+    for marker in (Path("org"), Path("com")):
+        for ancestor in [parent] + list(parent.parents):
+            if ancestor.name == marker.name:
+                root = ancestor.parent
+                if str(root) not in srcpath:
+                    srcpath.append(str(root))
+                break
+    # 额外源码根（环境变量 FTC_EXTRA_SOURCEPATH，os.pathsep 分隔）：
+    # 主文件不在包目录树里、或需要跨工程引用时由调用方追加。
+    extra = os.environ.get("FTC_EXTRA_SOURCEPATH", "")
+    for part in extra.split(os.pathsep):
+        part = part.strip()
+        if part and part not in srcpath:
+            srcpath.append(part)
     r = subprocess.run(
         [str(javac), "-encoding", "UTF-8", "-cp", str(shim_classes),
+         "-sourcepath", os.pathsep.join(srcpath),
          "-d", str(out_dir), str(java)],
         capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.returncode == 0, (r.stderr or r.stdout).strip()

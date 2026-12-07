@@ -188,7 +188,11 @@ class JavaMatch:
             self._maybe_fire_from_motor(w, key, rob)
 
     def _sensor_kind_map(self) -> Dict[str, str]:
-        """端口名 → 传感器类型（YAML 省略 kind 时按端口前缀推断）。"""
+        """端口名 → 传感器类型（YAML 省略 kind 时按端口前缀推断）。
+
+        pinpoint = goBILDA Pinpoint 里程计，占 3 槽（x 米 / y 米 / yaw 弧度，
+        世界系），与 imu 同为多槽传感器。
+        """
         kinds: Dict[str, str] = {}
         for _name, spec in (self.cfg.get("sensors") or {}).items():
             sim = spec["sim"]
@@ -200,6 +204,8 @@ class JavaMatch:
                     kind = "color"
                 elif sim.endswith("_touch"):
                     kind = "touch"
+                elif sim.endswith("_pinpoint"):
+                    kind = "pinpoint"
                 else:
                     kind = "distance"
             kinds[sim] = kind
@@ -279,19 +285,29 @@ class JavaMatch:
 
         name_to_sim = {n: v["sim"] for n, v in
                        (self.cfg.get("motors") or {}).items()}
+        # YAML motors.*.inverted=true → Java 侧 DcMotorImpl 的接线符号取反
+        # （wiringSign=-1），模拟"接线反了"；key 用 sim 端口名与
+        # HardwareMap.MOTOR_INVERTED 的查询键一致。
+        motor_inverted = {
+            v["sim"]: bool(v.get("inverted", False))
+            for v in (self.cfg.get("motors") or {}).values()
+            if isinstance(v, dict)
+        }
         servo_name_to_sim = {n: v["sim"] for n, v in
                              (self.cfg.get("servos") or {}).items()}
         sensor_name_to_sim = {n: v["sim"] for n, v in
                               (self.cfg.get("sensors") or {}).items()}
-        # SensorReader 对 imu 输出 3 个浮点（yaw/pitch/roll），其余占 1 格；索引必须按步长累加
+        # SensorReader 对 imu/pinpoint 输出 3 个浮点，其余占 1 格；
+        # 索引必须按步长累加。
         sensor_kinds = self._sensor_kind_map()
         sensor_index: Dict[str, int] = {}
         sensor_off = 0
         for sim in self.sensor_sim:
             sensor_index[sim] = sensor_off
-            sensor_off += 3 if sensor_kinds.get(sim) == "imu" else 1
+            sensor_off += 3 if sensor_kinds.get(sim) in ("imu", "pinpoint") else 1
         mapping = {
             "name_to_sim": name_to_sim,
+            "motor_inverted": motor_inverted,
             "servo_name_to_sim": servo_name_to_sim,
             "sensor_name_to_sim": sensor_name_to_sim,
             "motor_index": {sim: i for i, sim in enumerate(self.motor_sim)},

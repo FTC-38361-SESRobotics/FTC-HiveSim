@@ -36,7 +36,14 @@ from biobuzz_sim.physics.mj_match import MjMatch
 
 # ---------------------------------------------------------------- 物理与执行器
 def test_version_matches_pyproject():
-    assert biobuzz_sim.__version__ == "0.8.0"
+    # 自一致：__version__ 必须等于 pyproject.toml 里的 version，
+    # 不再硬编码字面量（此前硬编码 0.8.0，版本一升就误报）。
+    import re
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[1]
+            / "pyproject.toml").read_text(encoding="utf-8")
+    want = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M).group(1)
+    assert biobuzz_sim.__version__ == want
 
 
 def test_wheel_contacts_detects_simple_robot_wheels():

@@ -30,6 +30,11 @@ public final class MotorBus {
         return (index >= 0 && index < encoder.length) ? encoder[index] : 0.0;
     }
 
+    /** 传感器槽读数（越界返回 0）。 */
+    public static double sensorValue(int index) {
+        return (index >= 0 && index < sensor.length) ? sensor[index] : 0.0;
+    }
+
     public static void reset() {
         for (int i = 0; i < power.length; i++) power[i] = 0.0;
         for (int i = 0; i < servo.length; i++) servo[i] = 0.0;

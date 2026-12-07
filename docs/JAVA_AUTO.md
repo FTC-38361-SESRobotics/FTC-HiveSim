@@ -105,7 +105,7 @@ sensors:
 |---|---|---|
 | `sim` | ✅ | 模拟器侧的名字（下表列出全部可选值） |
 | `kind` | ✅ | 设备类别，决定物理行为 |
-| `inverted` | 电机可选 | 与 FTC 的 `setDirection(REVERSE)` 独立，这里表达**接线**反了 |
+| `inverted` | 电机可选 | 与 FTC 的 `setDirection(REVERSE)` 独立，这里表达**接线**反了（`true` → `DcMotorImpl` 的 `wiringSign` 取反） |
 | `range_deg` | 舵机必填 | 舵机行程，超出会被夹紧 |
 | `max_speed_deg_s` | 舵机可选 | 默认按真实数字舵机 240 °/s |
 
@@ -132,8 +132,9 @@ sensors:
 |---|---|---|
 | `sensor_<车>_front` | `distance` | MuJoCo raycast |
 | `sensor_<车>_color` | `color` | 按最近球/地面颜色计算 |
-| `imu_<车>` | `imu` | 四元数 → yaw/pitch/roll |
+| `imu_<车>` | `imu` | 四元数 → yaw/pitch/roll（3 槽） |
 | `sensor_<车>_touch` | `touch` | 接触力 > 阈值 |
+| `sensor_<车>_pinpoint` | `pinpoint` | goBILDA Pinpoint 里程计：世界系 x/y/yaw（3 槽，真值） |
 
 ---
 

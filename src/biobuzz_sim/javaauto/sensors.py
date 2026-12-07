@@ -7,8 +7,9 @@
 | `distance` | 从车头沿朝向做 raycast，打到墙体/障碍/球即返回距离（米） |
 | `color` | 看车头前方最近的球或地面，返回 (r, g, b) 归一化 |
 | `touch` | 车头前方 0.05 m 内是否压到东西 |
+| `pinpoint` | goBILDA Pinpoint 里程计：输出 (x 米, y 米, yaw 弧度) 世界系 3 值 |
 
-其余���型（`imu`）直接由车身四元数给出 yaw/pitch/roll。
+其余类型（`imu`）直接由车身四元数给出 yaw/pitch/roll。
 """
 from __future__ import annotations
 
@@ -96,7 +97,7 @@ class SensorReader:
             car = self._car_from_sim(sim)
             _key, rob = self._robot(car)
             if rob is None:
-                if kind == "imu":
+                if kind in ("imu", "pinpoint"):
                     out.extend([0.0, 0.0, 0.0])
                 else:
                     out.append(0.0)
@@ -116,6 +117,10 @@ class SensorReader:
                 qa = self.w._qpos_adr(rob.body)
                 roll, pitch, yw = imu_rpy(self.w.data.qpos, qa + 3)
                 out.extend([yw, pitch, roll])
+            elif kind == "pinpoint":
+                # 里程计：世界系 (x, y, yaw)。模拟里没有轮滑/漂移，
+                # 直接给真值 —— Java 侧 GoBildaPinpointDriver 按 3 槽读。
+                out.extend([float(pos[0]), float(pos[1]), float(yaw)])
             else:
                 out.append(0.0)
         return out

@@ -1,12 +1,8 @@
 package com.qualcomm.robotcore.eventloop.opmode;
 
-import com.qualcomm.robotcore.hardware.HardwareMap;
-import com.qualcomm.robotcore.hardware.MotorBus;
-import com.qualcomm.robotcore.util.ElapsedTime;
-import com.qualcomm.robotcore.util.SharedBus;
-
 /**
- * FTC {@code LinearOpMode} 的模拟实现。
+ * FTC {@code LinearOpMode} 的模拟实现 —— 2026-12-08 起改为继承 {@link OpMode}
+ * （与真实 SDK 的继承关系一致），字段/总线/步进都在基类里。
  *
  * <p><b>核心约束</b>：{@link #sleep(long)} 与 {@link #getRuntime()} 必须走
  * **模拟器时钟**，不能用墙钟。原因：模拟一步 4 ms，但墙钟可能要 20 ms；
@@ -16,33 +12,12 @@ import com.qualcomm.robotcore.util.SharedBus;
  * 直到模拟时间走过要求。程序调用 sleep 越少，模拟器步进越碎，
  * 但语义总是对的。
  */
-public abstract class LinearOpMode {
+public abstract class LinearOpMode extends OpMode {
 
-    public HardwareMap hardwareMap = new HardwareMap();
-    public Telemetry telemetry = new Telemetry();
-
-    /** 由启动器注入。 */
-    public SharedBus bus;
-
-    private int motorCount;
-    private int servoCount;
     private boolean stopped = false;
     private int sleepSeq = 0;
 
-    public abstract void runOpMode();
-
-    // ------------------------------------------------------------ 生命周期
-    /** 由启动器调用：把端口表、总线、设备数注入进来。 */
-    public void initForSim(SharedBus bus, int motorCount, int servoCount) {
-        this.bus = bus;
-        this.motorCount = motorCount;
-        this.servoCount = servoCount;
-        ElapsedTime.setDefaultBus(bus);
-        MotorBus.ensure(motorCount);
-        MotorBus.servo = new double[servoCount];
-        MotorBus.reset();
-        syncFromBus();
-    }
+    public abstract void runOpMode() throws InterruptedException;
 
     /**
      * 阻塞指定的**模拟**毫秒数。
@@ -75,46 +50,6 @@ public abstract class LinearOpMode {
         }
     }
 
-    private void syncFromBus() {
-        if (bus == null) return;
-        int nMotor = Math.max(0, Math.min(motorCount, bus.stateMotorCount()));
-        if (MotorBus.encoder.length != motorCount) {
-            MotorBus.encoder = new double[motorCount];
-        }
-        for (int i = 0; i < nMotor; i++) {
-            MotorBus.encoder[i] = bus.stateMotor(i);
-        }
-        int nSensor = Math.max(0, bus.stateSensorCount());
-        if (MotorBus.sensor.length != nSensor) {
-            MotorBus.sensor = new double[nSensor];
-        }
-        for (int i = 0; i < nSensor; i++) {
-            MotorBus.sensor[i] = bus.stateSensor(i);
-        }
-    }
-
-    /** 把当前功率提交给模拟器并等它走下一步，随后同步最新编码器与传感器读数。 */
-    public void stepOnce() throws InterruptedException {
-        if (bus == null) return;
-        bus.commit(MotorBus.power, MotorBus.servo, false);
-        syncFromBus();
-    }
-
-    private boolean isSimActive() {
-        return bus == null || bus.opmodeActive() > 0.5;
-    }
-
-    /** 模拟时钟下的已运行秒数。 */
-    public double getRuntime() {
-        return bus == null ? 0.0 : bus.simTime() - startTime;
-    }
-
-    private double startTime = 0.0;
-
-    public void markStart() {
-        this.startTime = bus == null ? 0.0 : bus.simTime();
-    }
-
     /** 等待开赛（模拟器里 = 一直跑到 AUTO 开始）。 */
     public void waitForStart() {
         if (bus == null) return;
@@ -131,10 +66,12 @@ public abstract class LinearOpMode {
         return !stopped && isSimActive();
     }
 
+    @Override
     public boolean isStopRequested() {
-        return stopped || !isSimActive();
+        return stopped || super.isStopRequested();
     }
 
+    @Override
     public void requestOpModeStop() {
         stopped = true;
     }
@@ -146,4 +83,12 @@ public abstract class LinearOpMode {
             Thread.currentThread().interrupt();
         }
     }
+
+    // ------------------------------------------------------------ OpMode 骨架
+    // 真实 SDK 里这些是 final；这里给空实现让迭代式生命周期不影响线性程序。
+    @Override public final void init() {}
+    @Override public final void init_loop() {}
+    @Override public final void start() {}
+    @Override public final void loop() {}
+    @Override public final void stop() {}
 }
