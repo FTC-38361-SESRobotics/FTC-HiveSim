@@ -112,6 +112,9 @@ class OccupancyMap:
             if abs(px) < 0.22 and abs(py) < 0.18:
                 continue
             self._mark_box(px, py, min(hx, 0.06), min(hy, 0.06))
+        from biobuzz_sim.match.rules import FLOWER_BASES
+        for fx, fy in FLOWER_BASES:
+            self._mark_disc(float(fx), float(fy), 0.18)
         # 只标最外一圈墙；膨胀一次就留出车半径。
         # 先标一整圈 robot_r 再膨胀会变成两倍内缩，投球位被挤到墙根。
         self.blocked[0, :] = True

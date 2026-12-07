@@ -28,6 +28,7 @@ LEAVE = 3 分 ✓、HIVE TIP = +20 分 ✓。
 ## ⚠️ 来源与授权说明
 
 - 本文件是**第三方作品**，2026-11-24 由队内获得（原始文件 `simulator.html`），原作者未在文件内声明 license 或版权信息。
-- 文件内署名：机器人模型 HIVEMIND / goBILDA STARTERBOT 由 **RUCKUS Robotics 147** 加入；含 Supabase 联网统计代码（本地使用可忽略）。
+- 文件内署名：机器人模型 HIVEMIND / goBILDA STARTERBOT 由 **RUCKUS Robotics 147** 加入。
+- **离线脱敏（HiveSim 分发）**：已去掉 Supabase 心跳/机器人上报/banwall、GoatCounter、Cloudflare beacon、Google Fonts CDN；社交/Discord 外链已切断。浏览器里可纯离线打开。
 - 仅用于 Team 38361 内部教学与练习。**若你是原作者并希望移除或加署名，请联系我们，立即处理。**
 - 队内注意：因为无 license，本文件随**公开仓库**分发存在权利瑕疵——如介意，可把本仓库转私有，或把 `web/` 挪到私有仓库。

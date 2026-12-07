@@ -1,5 +1,6 @@
 # 红队 A+B 双车端口配置（一份 YAML 管两台车）
 # 左边是 Driver Station 名字，右边是模拟器端口。
+# inverted 见 robot_config_A.yaml 注释（SDK12：不翻 setDirection 功率）。
 name: "TeamCode 双车配置（红 A+B）"
 
 motors:
@@ -10,7 +11,7 @@ motors:
   rightFrontA:
     sim: m_A1
     kind: drive
-    inverted: true
+    inverted: false
   leftBackA:
     sim: m_A2
     kind: drive
@@ -18,7 +19,7 @@ motors:
   rightBackA:
     sim: m_A3
     kind: drive
-    inverted: true
+    inverted: false
   shooterA:
     sim: m_A_launch0
     kind: launch
@@ -30,7 +31,7 @@ motors:
   rightFrontB:
     sim: m_B1
     kind: drive
-    inverted: true
+    inverted: false
   leftBackB:
     sim: m_B2
     kind: drive
@@ -38,7 +39,7 @@ motors:
   rightBackB:
     sim: m_B3
     kind: drive
-    inverted: true
+    inverted: false
   shooterB:
     sim: m_B_launch0
     kind: launch

@@ -1,13 +1,16 @@
 # goBILDA StarterBot Mecanum — 与官方 TeleOp 同名（红 A）
 # 详见 assets/robots/gobilda_starterbot_mecanum/HARDWARE.md
-# 内置示例 OpMode（AutoShoot 等）仍用 robot_config_A.yaml 的 leftFront/shooter 命名。
+# 配套 OpMode：examples/java/AutoShootStarterBot.java
+# （AutoShoot.java 仍用 robot_config_A.yaml 的 leftFront/shooter 命名）
 name: "goBILDA StarterBot Mecanum（红 A）"
 
 motors:
+  # 开环示例不调 setDirection；左侧镜像请在 OpMode 里 setDirection(REVERSE)
+  # （SDK12：YAML inverted 只表示接线反了，见 JAVA_SHIM_SDK12.md）
   left_front_drive:
     sim: m_A0
     kind: drive
-    inverted: true          # 官方：左侧 REVERSE
+    inverted: false
   right_front_drive:
     sim: m_A1
     kind: drive
@@ -15,7 +18,7 @@ motors:
   left_back_drive:
     sim: m_A2
     kind: drive
-    inverted: true
+    inverted: false
   right_back_drive:
     sim: m_A3
     kind: drive

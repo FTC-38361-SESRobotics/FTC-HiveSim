@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.8.4 — 2026-12-07
+
+### 对齐 + StarterBot 物理回迁 + 质量债
+
+- 基线并入远程 **v0.8.3**（FTC SDK12 shim，真车 OpMode as-is）
+- 从 `backup/v0.8.0-starterbot-local` 回迁：麦轮 IK、飞轮惯性、`cmd_*`/`want_stop`、混合视觉 `robot_model`
+- Java AUTO：`external_drive`；轮参对齐 StarterBot（104 mm / 312 RPM / TRACK_W）
+- 示例 YAML：`inverted` 按 SDK12「仅接线」语义修正，开环 AutoShoot/DualShoot 可再转
+- 新增 `AutoShootStarterBot.java` + 官方命名 `robot_config_starterbot_A.yaml`
+- 花园：到达半径 0.45 m + 可达逼近点（修复 0.18 m 不可达）
+- `web/simulator.html` 离线脱敏（去 Supabase / GoatCounter / CF beacon / 外链）
+
+### 验证
+- `test_garden_reach` / `test_mecanum_ik` / `test_robot_visual_identity` / `test_v080_audit_fixes` 绿
+- AutoShoot / DualShoot / AutoShootStarterBot 出分见发布说明
+
 ## v0.8.2 — 2026-12-06
 
 ### StarterBot 资产与工具

@@ -11,14 +11,8 @@ import com.qualcomm.robotcore.util.ElapsedTime;
  * 起点 (-1.24, -0.43)，开局朝 +x。模拟器底盘只有机身前进（vx），
  * 所以每一步都是「先转向、再前进」。
  *
- * 路径：
- *   ① 原地左转 90°（朝 +y）
- *   ② 北进到 y≈+1.27
- *   ③ 原地右转 90°（朝 +x）
- *   ④ 东进到 x≈-0.62（西站位）
- *   ⑤ 略右转对准格口 → 开火
- *
- * 模拟器 Java 开火有站位/朝向门禁：不到位不出球。
+ * 时序按 StarterBot 惯性底盘 + field_collision 重标定（2026-12-07）：
+ * 原地转 ~520 ms ≈ 90°；过长会偏航撞墙，北进被卡住。
  */
 @Autonomous(name = "AutoShoot")
 public class AutoShoot extends LinearOpMode {
@@ -39,37 +33,37 @@ public class AutoShoot extends LinearOpMode {
 
         // ① 左转 90° 朝 +y
         spin(lf, rf, lb, rb, 1.0);
-        sleep(650);
+        sleep(520);
         stop(lf, rf, lb, rb);
-        sleep(200);
+        sleep(150);
 
-        // ② 北进到 y≈+1.27（Δy≈1.70；0.55 功率约 1.0 m/s）
+        // ② 北进到 y≈+1.35
         drive(lf, rf, lb, rb, 0.55);
-        sleep(1750);
+        sleep(2100);
         stop(lf, rf, lb, rb);
-        sleep(200);
+        sleep(150);
 
         // ③ 右转 90° 朝 +x
         spin(lf, rf, lb, rb, -1.0);
-        sleep(650);
+        sleep(520);
         stop(lf, rf, lb, rb);
-        sleep(200);
+        sleep(150);
 
-        // ④ 东进到 x≈-0.62（Δx≈0.62）
+        // ④ 东进到 x≈-0.62
         drive(lf, rf, lb, rb, 0.50);
-        sleep(700);
+        sleep(900);
         stop(lf, rf, lb, rb);
-        sleep(200);
+        sleep(150);
 
-        // ⑤ 右转对准格口（站位在格口北侧，目标朝向约 -63°）
+        // ⑤ 右转对准格口（约 -66°）
         spin(lf, rf, lb, rb, -1.0);
-        sleep(460);
+        sleep(420);
         stop(lf, rf, lb, rb);
-        sleep(300);
+        sleep(250);
 
-        // ⑥ 开火（门禁通过后才会出球；多留时间）
+        // ⑥ 开火
         shooter.setPower(1.0);
-        sleep(4000);
+        sleep(4500);
         shooter.setPower(0.0);
 
         while (opModeIsActive()) {

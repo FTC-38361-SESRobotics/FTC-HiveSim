@@ -215,8 +215,13 @@ class ScriptedPolicy:
         return (0.5 * (x0 + x1), 0.5 * (y0 + y1))
 
     def _garden_center(self):
+        """靠近 GARDEN 的可达站位（条带贴墙，中心点车开不到）。"""
         x0, x1, y0, y1 = rules.GARDEN[self.alliance]
-        return (0.5 * (x0 + x1), 0.5 * (y0 + y1))
+        cx = 0.5 * (x0 + x1)
+        lim = rules.FIELD_HALF_M - rules.ROBOT_HALF_M - 0.12
+        if self.alliance == "red":
+            return (cx, lim)          # 西北条带南侧
+        return (cx, -lim)             # 东南条带北侧
 
     def _claim_flower(self, obs: Observation, robot: RobotObs):
         """选最近的、没被队友认领的花；同一基花只让一台车去放。"""

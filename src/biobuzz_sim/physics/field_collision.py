@@ -112,9 +112,9 @@ def aframe_leg_boxes() -> List[Tuple[Tuple[float, float, float],
     for fx, fy in AFRAME_FEET:
         out.append(((fx, fy, AFRAME_LEG_Z), (hx, hy, hz)))
         out.append(((fx, fy, 0.58), (0.042, 0.042, 0.16)))
-        # 斜腿整段都建，再丢掉伸进通道且低于车顶的那段
-        out.extend(_seg_boxes((fx, fy, 0.12), (px, py, pz), radius=0.032, n=7))
-        out.append(((fx, fy, 0.12), (0.07, 0.07, 0.06)))
+        # 斜腿从略高处起，避免贴地胖脚垫把西/南进站位走廊堵死（StarterBot 挡板外沿）
+        out.extend(_seg_boxes((fx, fy, 0.22), (px, py, pz), radius=0.028, n=6))
+        out.append(((fx, fy, 0.16), (0.045, 0.045, 0.08)))
 
     # 横撑放在挡板上方，连住腿，车从下面过
     for fy in (-0.44, 0.47):

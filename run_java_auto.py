@@ -45,7 +45,7 @@ SHIM_SRC = ROOT / "java_shim" / "src"
 WHEEL_R = 0.048
 DRIVE_RPM = 435.0                     # goBILDA 常用驱动电机
 WHEEL_SPEED = DRIVE_RPM * 2 * 3.141592653589793 / 60.0 * WHEEL_R   # m/s
-HALF_TRACK = 0.2336                   # 半轮距 ROBOT_W/2 + 0.005
+HALF_TRACK = 0.2125                   # 半轮距 ROBOT_W/2 + 0.005（StarterBot）
 MAX_WZ = 2.5                          # 与 _apply_mecanum 的夹紧一致
 
 

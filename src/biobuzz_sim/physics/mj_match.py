@@ -87,7 +87,8 @@ class MjRobot:
     actuators: List[int] = field(default_factory=list)
     launch_act: List[int] = field(default_factory=list)
     intake_act: List[int] = field(default_factory=list)
-    launch_vel: float = 0.0
+    launch_vel: float = 0.0          # 飞轮指令角速度 rad/s（满速）
+    fly_omega: float = 0.0           # 飞轮实际角速度（一阶惯性）
     nav: object = None
     launcher_body: int = -1
     stuck_t: float = 0.0
@@ -98,6 +99,9 @@ class MjRobot:
     drv_vx: float = 0.0
     drv_vy: float = 0.0
     drv_wz: float = 0.0
+    cmd_vx: float = 0.0              # 最近一次速度指令（区分「在加速」与「要停车」）
+    cmd_vy: float = 0.0
+    cmd_wz: float = 0.0
     plane_yaw: float = 0.0
     plane_yaw_init: bool = False
 
@@ -201,13 +205,18 @@ class MjMatch:
         field_geoms = ""
         if self.visuals:
             from biobuzz_sim.physics import mj_scene
+            from biobuzz_sim.physics.robot_model import starterbot_parts_asset_xml
             f_assets, field_geoms = mj_scene.build_field_assets(include_hives=False)
             h_assets, hive_red_geoms, hive_blue_geoms = mj_scene.build_hive_assets()
             asset_parts.append(f_assets)
             if "mesh " in h_assets:
                 asset_parts.append(h_assets)
+            part_assets = starterbot_parts_asset_xml()
+            if part_assets:
+                asset_parts.append(part_assets)
         else:
             hive_red_geoms = hive_blue_geoms = ""
+            # 无视觉时不挂 CAD 网格（省内存；机器人仍用碰撞盒）
 
         parts.append(f'    <geom name="floor" type="plane" size="{_f(FIELD_HALF_M)} {_f(FIELD_HALF_M)} 0.1" '
                      'pos="0 0 -0.02" friction="0.55" rgba="0.30 0.36 0.28 1" '
@@ -560,8 +569,9 @@ class MjMatch:
             x_in, y_in = ROBOT_START_IN[alliance][idx]
             color = ((0.86, 0.16, 0.16, 1.0) if alliance == "red"
                      else (0.14, 0.36, 0.92, 1.0))
-            rb = build_simple_robot(key, f"robot_{key}", x_in * INCH,
-                                    y_in * INCH, fmt=_f, color=color)
+            rb = build_simple_robot(
+                key, f"robot_{key}", x_in * INCH, y_in * INCH,
+                fmt=_f, color=color, cad_mesh=bool(self.visuals))
             out.append(rb.xml)
             self._robot_meta[key] = {"alliance": alliance,
                                      "start": (x_in * INCH, y_in * INCH)}
@@ -600,10 +610,14 @@ class MjMatch:
                                         f"m_{key}_launch{i}")
                 if aid >= 0:
                     rob.launch_act.append(aid)
+            aid_in = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR,
+                                       f"m_{key}_intake")
+            if aid_in >= 0:
+                rob.intake_act.append(aid_in)
             rob.launcher_body = mujoco.mj_name2id(
                 self.model, mujoco.mjtObj.mjOBJ_BODY, f"launcher_{key}")
-            # 飞轮常转（视觉）：解析弹道发射不依赖它，但转起来更像真机
-            rob.launch_vel = 120.0
+            from biobuzz_sim.physics.robot_model import MOTOR_LAUNCH_RPM
+            rob.launch_vel = MOTOR_LAUNCH_RPM * 2 * math.pi / 60.0
             self.robots[key] = rob
 
     def _validate_spawns(self) -> None:
@@ -930,16 +944,16 @@ class MjMatch:
         z = float(self.data.qpos[qa + 6])
         return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
 
-    # 简化底盘 freejoint 静息高度（build_simple_robot body z）
-    ROBOT_REST_Z = 0.160
+    # 简化底盘 freejoint 静息高度（与 build_simple_robot spawn_z 一致）
+    ROBOT_REST_Z = 0.032              # 平面地板 z=-0.02 + WHEEL_R
 
     # 线/角速度爬升（有惯性）；减速略快
     # 真实量级（Onyx/社区）：μ≈0.5 麦轮 → a≈μg·0.7≈3.4 m/s²；
     # 电机力矩余量大，抓地限制；偏沉一点做出「有惯量」的手感。
-    DRV_ACC_LIN = 2.4       # m/s²（约 0.25 g）
-    DRV_DEC_LIN = 3.6       # 刹车略大于加速
-    DRV_ACC_ANG = 5.0       # rad/s²（Izz≈0.5 → 需约 2.5 N·m）
-    DRV_DEC_ANG = 7.5
+    DRV_ACC_LIN = 3.2       # m/s²（开环 AUTO 时序按旧瞬时速度标定）
+    DRV_DEC_LIN = 4.5       # 刹车略大于加速
+    DRV_ACC_ANG = 28.0      # rad/s²
+    DRV_DEC_ANG = 36.0
     DRV_V_MAX = 1.85        # m/s，负载顶速（空载常到 ~2.2）
     DRV_W_MAX = 3.2         # rad/s
 
@@ -975,6 +989,28 @@ class MjMatch:
         self.data.qvel[va + 4] = 0.0
         self.data.qvel[va + 5] = 0.0
 
+    @staticmethod
+    def mecanum_wheel_speeds(vx: float, vy: float, wz: float,
+                             wheel_r: float,
+                             half_wb: float | None = None,
+                             half_track: float | None = None,
+                             ) -> Tuple[float, float, float, float]:
+        """机体系 (vx, vy, wz) → 四轮角速度 (LF, RF, LB, RB) rad/s。
+
+        标准 X 型麦轮逆解；k = half_wb + half_track。
+        """
+        from biobuzz_sim.physics.robot_model import TRACK_W, WHEELBASE
+        r = max(1e-3, float(wheel_r))
+        lx = float(half_wb if half_wb is not None else WHEELBASE * 0.5)
+        ly = float(half_track if half_track is not None else TRACK_W * 0.5)
+        k = lx + ly
+        return (
+            (vx - vy - wz * k) / r,
+            (vx + vy + wz * k) / r,
+            (vx + vy - wz * k) / r,
+            (vx - vy + wz * k) / r,
+        )
+
     def _apply_mecanum(self, r: MjRobot, vx: float, vy: float, wz: float,
                        dt: Optional[float] = None) -> None:
         """麦轮全向：机体系速度指令 → 带惯性的平面运动学。
@@ -993,6 +1029,7 @@ class MjMatch:
         vx = _clamp(vx, -self.DRV_V_MAX, self.DRV_V_MAX)
         vy = _clamp(vy, -self.DRV_V_MAX, self.DRV_V_MAX)
         wz = _clamp(wz, -self.DRV_W_MAX, self.DRV_W_MAX)
+        r.cmd_vx, r.cmd_vy, r.cmd_wz = vx, vy, wz
         r.drv_vx = self._approach(r.drv_vx, vx, dt,
                                   self.DRV_ACC_LIN, self.DRV_DEC_LIN)
         r.drv_vy = self._approach(r.drv_vy, vy, dt,
@@ -1020,11 +1057,9 @@ class MjMatch:
         self._stabilize_chassis(r, yaw=yaw)
 
         rad = max(1e-3, r.cfg.wheel_radius_m)
-        spin = _clamp(math.hypot(r.drv_vx, r.drv_vy) / rad, -45.0, 45.0)
-        if r.drv_vx < -1e-3:
-            spin = -spin
-        for ai in r.actuators:
-            self.data.ctrl[ai] = spin
+        spins = self.mecanum_wheel_speeds(r.drv_vx, r.drv_vy, r.drv_wz, rad)
+        for ai, sp in zip(r.actuators, spins):
+            self.data.ctrl[ai] = _clamp(sp, -45.0, 45.0)
 
     def _slide_field_bounds(self, r: MjRobot, x: float, y: float,
                             wx: float, wy: float, lim: float,
@@ -1163,9 +1198,7 @@ class MjMatch:
                 self._shoot_token[alliance] = None
             ns.launch_target = (float(cell_c[0]), float(cell_c[1]), float(cell_c[2]))
 
-            # 飞轮常转、进料辊按需
-            for ai in r.launch_act:
-                self.data.ctrl[ai] = r.launch_vel
+            # 进料辊按需；飞轮由 _update_flywheels 统一爬升
             for ai in r.intake_act:
                 self.data.ctrl[ai] = 60.0 if not r.carried else 0.0
 
@@ -1433,6 +1466,18 @@ class MjMatch:
                 return int(self.model.jnt_qposadr[j])
         return 0
 
+    FLY_TAU_S = 0.40
+
+    def _update_flywheels(self, dt: float) -> None:
+        """飞轮一阶惯性：指令 launch_vel → 实际 fly_omega → 执行器。"""
+        dt = max(float(dt), 1e-4)
+        alpha = 1.0 - math.exp(-dt / self.FLY_TAU_S)
+        for r in self.robots.values():
+            cmd = float(r.launch_vel) if r.launch_act else 0.0
+            r.fly_omega += alpha * (cmd - r.fly_omega)
+            for ai in r.launch_act:
+                self.data.ctrl[ai] = r.fly_omega
+
     def step(self, dt: float) -> None:
         self.data.xfrc_applied[:] = 0.0
         if self.controller is not None:
@@ -1440,6 +1485,7 @@ class MjMatch:
             self.controller(dt)
         elif not self.with_robots:
             self._drive_logic(dt)
+        self._update_flywheels(dt)
         # 运动学携带：钉在车顶（步进前 + 步进后再钉，抵消重力积分）
         self._pin_all_carried()
         # HIVE 翻转状态机：运动学动画（不参与物理）
@@ -1460,8 +1506,9 @@ class MjMatch:
             self._stabilize_chassis(r, yaw=yaw)
             # 同向：跟指令；顶撞：去掉被挡法向、保留切向（撞一下还能滑着开）
             dot = wx_d * wx_c + wy_d * wy_c
-            cmd2 = wx_d * wx_d + wy_d * wy_d
-            if cmd2 < 1e-4:
+            want_stop = (r.cmd_vx * r.cmd_vx + r.cmd_vy * r.cmd_vy
+                         + r.cmd_wz * r.cmd_wz) < 1e-6
+            if want_stop:
                 # 指令停车：吃掉接触残留，避免原地慢速蠕动
                 creep = math.hypot(wx_c, wy_c)
                 if creep < 0.20:
@@ -1625,11 +1672,13 @@ class MjMatch:
         """
         if key not in self.robots:
             return 0
-        pat = re.compile(rf"^(?:wheel_|roll_)?{re.escape(key)}\d_")
-        wheel_geoms = {
-            g for g in range(self.model.ngeom)
-            if pat.match(self.model.geom(g).name or "")
-        }
+        pat_wheel = re.compile(rf"^(?:wheel_|roll_)?{re.escape(key)}\d_")
+        skirt_prefix = f"robot_{key}_skirt_"
+        wheel_geoms: set = set()
+        for g in range(self.model.ngeom):
+            n = self.model.geom(g).name or ""
+            if pat_wheel.match(n) or n.startswith(skirt_prefix):
+                wheel_geoms.add(g)
         if not wheel_geoms:
             return 0
         n = 0

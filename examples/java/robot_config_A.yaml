@@ -1,6 +1,10 @@
 # 红队 A 车的端口配置示例（用户按自己的接线填）
 # 左边是你在 Driver Station 里起的名字，右边是模拟器端口名。
 # 用 `python tools/robot_config.py --list-ports` 查全部可选端口。
+#
+# inverted：只表示「接线反了」的功率符号（见 docs/JAVA_SHIM_SDK12.md）。
+# setDirection(REVERSE) 不再翻功率。开环 AutoShoot 不调 setDirection，
+# 因此这里四驱默认 inverted:false；真车若靠 setDirection 镜像，请在 OpMode 里写。
 name: "TeamCode 主控配置（红 A）"
 
 motors:
@@ -11,7 +15,7 @@ motors:
   rightFront:
     sim: m_A1
     kind: drive
-    inverted: true
+    inverted: false
   leftBack:
     sim: m_A2
     kind: drive
@@ -19,7 +23,7 @@ motors:
   rightBack:
     sim: m_A3
     kind: drive
-    inverted: true
+    inverted: false
   intake:
     sim: m_A_intake
     kind: intake

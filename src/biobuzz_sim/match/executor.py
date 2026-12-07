@@ -4,8 +4,8 @@
   · 移动是真实物理（体坐标速度环力控 + 纯跟踪）。
   · 吸球是"运动学吸附"：仅车头 intake 口矩形内、且车位未满 4 个才贴到车上并关碰撞，
     侧碰/尾碰不吸；避免球在车体内人造互穿。
-  · 投篮是解析弹道（和沙盒 `drop()` 同一套解算），不是飞轮物理；
-    参数集中在文件顶部，Phase 4 可整体替换为真飞轮。
+  · 投篮：解析弹道求 (pitch, speed)，出球速度受飞轮实际转速限制
+    （ω→v 查表 + 一阶爬升在 MjMatch._update_flywheels）。
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 from biobuzz_sim.physics.nav import pure_pursuit
+from biobuzz_sim.physics.robot_model import FLYWHEEL_R
 
 from . import rules
 from .actions import Action
@@ -32,9 +33,9 @@ SHOT_SPEED_MIN, SHOT_SPEED_MAX = 3.2, 11.0
 AIM_SIGMA_DEG = 0.12       # 仅 AI 轻微散布；人手炮台为 0
 PICKUP_R = 0.5 * (INTAKE_X0 + INTAKE_X1)
 FLY_RPM_K, FLY_RPM_B = 32.0, 48.0
-# 飞轮轴约在桅杆顶：车体 z≈0.16 + 桅杆 ≈ 0.55–0.60
-LAUNCH_Z = 0.58
-LAUNCH_FORWARD = 0.18
+LAUNCH_Z_BODY = 0.172
+LAUNCH_FORWARD = 0.06
+FLY_ETA = 0.62
 # 出手几何门控：太近/侧向/弧线打不进格口 → 拒投
 SHOT_DH_MIN = 0.80         # 发射点到格口水平距下限
 SHOT_DH_MAX = 2.60
@@ -121,7 +122,20 @@ def arc_miss_to_aim(pts: List[Tuple[float, float, float]],
 
 
 def speed_to_fly_rpm(speed: float) -> float:
+    """HUD / 估计用显示转速（非电机铭牌 RPM）。"""
     return float(FLY_RPM_K * float(speed) + FLY_RPM_B)
+
+
+def fly_rpm_to_speed(rpm: float) -> float:
+    return float(max(0.0, (float(rpm) - FLY_RPM_B) / FLY_RPM_K))
+
+
+def flywheel_exit_speed(omega_rad_s: float,
+                        wheel_r: float = FLYWHEEL_R,
+                        eta: float = FLY_ETA) -> float:
+    """飞轮角速度 → 出球速度上限（轮缘线速度 × 效率）。"""
+    v = abs(float(omega_rad_s)) * float(wheel_r) * float(eta)
+    return float(min(v, SHOT_SPEED_MAX))
 
 
 class RobotExecutor:
@@ -166,6 +180,10 @@ class RobotExecutor:
         self.action = action
 
     def update(self, dt: float) -> None:
+        if getattr(self, "external_drive", False):
+            if self.manual_intake is None or self.manual_intake:
+                self._try_pickup()
+            return
         w, r, a = self.world, self.robot, self.action
         pos = w.data.xpos[r.body]
         p2 = (float(pos[0]), float(pos[1]))
@@ -216,8 +234,9 @@ class RobotExecutor:
             return
 
         if a.kind == "garden" and a.target is not None:
+            # GARDEN 贴墙角：_clamp_goal 后最近点约 0.31 m，0.18 永远不可达
             dist = math.hypot(p2[0] - a.target[0], p2[1] - a.target[1])
-            if dist > 0.18:
+            if dist > 0.45:
                 self._drive_to(a.target, dt)
             else:
                 self._stop()
@@ -375,7 +394,7 @@ class RobotExecutor:
         # 发射点高度固定：slot 微抖会改 dh/h → 每次解出不同速度，看起来像随机
         return np.array([pos[0] + LAUNCH_FORWARD * dirn_xy[0],
                          pos[1] + LAUNCH_FORWARD * dirn_xy[1],
-                         LAUNCH_Z])
+                         float(pos[2]) + LAUNCH_Z_BODY])
 
     def _mouth_outward_xy(self) -> np.ndarray:
         w = self.world
@@ -422,11 +441,14 @@ class RobotExecutor:
             self.turret_arc = []
             return self.turret
         pitch, speed = solved
+        v_fly = flywheel_exit_speed(float(getattr(r, "fly_omega", 0.0)))
         pts = simulate_arc(start, pitch, speed, dirn)
         miss = arc_miss_to_aim(pts, aim)
         ok = 1.0 if miss <= SHOT_ARC_TOL else 0.0
         self.turret = {"pitch": float(pitch), "speed": float(speed),
                        "rpm": float(speed_to_fly_rpm(speed)),
+                       "fly_omega": float(getattr(r, "fly_omega", 0.0)),
+                       "v_fly": float(v_fly),
                        "dh": float(dh), "err_deg": float(err),
                        "miss": float(miss), "ok": float(ok),
                        "dir_x": float(dirn[0]), "dir_y": float(dirn[1])}
@@ -456,6 +478,10 @@ class RobotExecutor:
         start = self._shot_start(dirn)
         pitch = float(sol["pitch"])
         speed = float(sol["speed"])
+        v_cap = flywheel_exit_speed(float(getattr(r, "fly_omega", 0.0)))
+        if v_cap < SHOT_SPEED_MIN * 0.55:
+            return False
+        speed = min(speed, max(v_cap, SHOT_SPEED_MIN * 0.55))
         # 人手：零散布；AI：极小散布（不再像随机）
         sig = 0.0 if self.human_locked else AIM_SIGMA_DEG
         ang = math.atan2(dirn[1], dirn[0])
@@ -735,7 +761,10 @@ class RobotExecutor:
 
 
     def _maybe_place_garden(self, target) -> bool:
-        """把 POLLEN 放进本联盟 GARDEN（运动学放置，1 分/个）。"""
+        """把 POLLEN 放进本联盟 GARDEN（运动学放置，1 分/个）。
+
+        ``target`` 是车的可达逼近点；球仍落到规则 GARDEN 矩形内。
+        """
         w, r = self.world, self.robot
         if w.time < self.next_place:
             return False
@@ -748,7 +777,10 @@ class RobotExecutor:
         # 在花园长度方向错开摆，避免叠在同一个点
         slot = (len([b for b in w.elements if not w.elements[b]["carried"]
                      and not w.elements[b]["disabled"]]) % 3) - 1
-        w.data.qpos[qa:qa + 3] = [target[0] + 0.12 * slot, target[1], 0.18]
+        gx0, gx1, gy0, gy1 = rules.GARDEN[self.alliance]
+        gx = 0.5 * (gx0 + gx1) + 0.12 * slot
+        gy = 0.5 * (gy0 + gy1)
+        w.data.qpos[qa:qa + 3] = [gx, gy, 0.18]
         w.data.qpos[qa + 3:qa + 7] = [1.0, 0.0, 0.0, 0.0]
         w.data.qvel[va:va + 6] = 0.0
         rec = w.elements[bid]

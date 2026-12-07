@@ -25,12 +25,12 @@ from biobuzz_sim.javaauto.bus import (CMD_HEADER, MAGIC, STATE_HEADER,
 CTRL_DT = 0.004          # 4 ms 控制周期（与真实 FTC 一致）
 AUTO_SECONDS = 30.0
 
-# 底盘几何（与 physics/robot_model.py 一致）
-WHEEL_R = 0.048
-DRIVE_RPM = 435.0
+# 底盘几何（与 physics/robot_model.py StarterBot 一致）
+WHEEL_R = 0.052                # 104 mm GripForce
+DRIVE_RPM = 312.0              # 5203 19.2:1
 WHEEL_SPEED = DRIVE_RPM * 2 * math.pi / 60.0 * WHEEL_R     # m/s
-HALF_TRACK = 0.2336
-MAX_WZ = 2.5
+HALF_TRACK = 0.415 * 0.5       # TRACK_W / 2
+MAX_WZ = 3.2
 
 
 def wheels_to_vx_wz(motors: List[float]) -> Tuple[float, float]:
@@ -352,31 +352,27 @@ class JavaMatch:
         bus = SharedBus(self.bus_dir)
         bus.create()
 
-        # 蓝方用内置策略；用户联盟 AUTO 阶段由 Java 接管（输出 drive 动作，避免 inner 先 _stop）
-        jm = self
+        # 蓝方用内置策略；用户联盟 AUTO 阶段由 Java 接管（策略给空动作）
         self_alliance = self.alliance
 
-        class _JavaPolicy:
+        class _Null:
             def act(self, obs):
                 keys = ("A", "B") if self_alliance == "red" else ("C", "D")
-                if jm._java_driving:
-                    return {
-                        k: Action("drive", vx=jm._drive_cmd_for(k)[0],
-                                  vy=0.0, wz=jm._drive_cmd_for(k)[1])
-                        for k in keys
-                    }
                 return {k: Action() for k in keys}
 
         rng = np.random.default_rng(self.seed)
-        policies = {"red": _JavaPolicy(), "blue": ScriptedPolicy("blue", rng)}
+        policies = {"red": _Null(), "blue": ScriptedPolicy("blue", rng)}
         if self.alliance == "blue":
-            policies = {"red": ScriptedPolicy("red", rng), "blue": _JavaPolicy()}
+            policies = {"red": ScriptedPolicy("red", rng), "blue": _Null()}
 
         m = MatchRunner(seed=self.seed, visuals=False, policies=policies,
                         auto_only=(mode == "auto_only"),
                         auto_alliance=self.alliance)
-        # MatchRunner 的 controller 上再包一层：AUTO 期间把 Java (vx,wz) 同步到 drive 动作。
-        # TELEOP 必须关掉覆盖，否则会把 AI 的轮速清成 0。
+        # 惯性底盘下：Null 策略的 _stop 若先跑，会把 Java 的加速每步打回 0。
+        for key, rob in m.world.robots.items():
+            if rob.alliance == self.alliance and key in m.executors:
+                m.executors[key].external_drive = True
+        # MatchRunner 的 controller 上再包一层：AUTO 期间在 inner 之后直接写麦轮。
         inner = m.world.controller
         self._vx = 0.0
         self._wz = 0.0
@@ -384,12 +380,10 @@ class JavaMatch:
         self._java_driving = True
 
         def _ctrl(dt: float) -> None:
-            if self._java_driving and m.clock.phase == "AUTO":
-                self._sync_drive_actions(m)
             if inner is not None:
                 inner(dt)
             if self._java_driving and m.clock.phase == "AUTO":
-                self._apply_aux(w_ref[0])
+                self._apply_mecanum(w_ref[0])
 
         w_ref = [m.world]
         m.world.controller = _ctrl
@@ -441,6 +435,9 @@ class JavaMatch:
             self._java_driving = False
             self._vx = self._wz = 0.0
             self._cmd_by_car = {}
+            for key, rob in w.robots.items():
+                if rob.alliance == self.alliance and key in m.executors:
+                    m.executors[key].external_drive = False
             self._write_state(bus, w, m)   # phase 已非 AUTO → opmode_active=0
             # DualShoot 等会卡在 while(opModeIsActive)；必须先给它机会
             # 退出并打印 [OK]，不能立刻 kill（否则 stdout 空、returncode≠0）。

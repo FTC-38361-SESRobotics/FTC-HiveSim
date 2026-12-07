@@ -1,4 +1,4 @@
-"""自动炮台弹道：可达校验、站位可走、拒投不可能位置、人手零散布。"""
+﻿"""自动炮台弹道：可达校验、站位可走、拒投不可能位置、人手零散布。"""
 from __future__ import annotations
 
 import math
@@ -6,8 +6,14 @@ import math
 import mujoco
 import numpy as np
 
-from biobuzz_sim.match.executor import solve_shot, speed_to_fly_rpm
+from biobuzz_sim.match.executor import (
+    fly_rpm_to_speed,
+    flywheel_exit_speed,
+    solve_shot,
+    speed_to_fly_rpm,
+)
 from biobuzz_sim.match.runner import MatchRunner
+from biobuzz_sim.physics.robot_model import FLYWHEEL_R, MOTOR_LAUNCH_RPM
 
 
 def test_solve_shot_rejects_impossible():
@@ -20,6 +26,29 @@ def test_solve_shot_reachable():
     assert 54.0 <= math.degrees(pitch) <= 70.0
     assert 3.2 <= speed <= 11.0
     assert 90.0 <= speed_to_fly_rpm(speed) <= 450.0
+    assert abs(fly_rpm_to_speed(speed_to_fly_rpm(speed)) - speed) < 1e-6
+
+
+def test_flywheel_exit_speed_at_full_rpm():
+    omega = MOTOR_LAUNCH_RPM * 2 * math.pi / 60.0
+    v = flywheel_exit_speed(omega, FLYWHEEL_R)
+    assert 5.0 <= v <= 11.0
+    assert flywheel_exit_speed(0.0) == 0.0
+
+
+def test_flywheel_spins_up_first_order():
+    rng = MatchRunner(seed=1, visuals=False, field_collision=False)
+    try:
+        w = rng.world
+        r = w.robots["A"]
+        assert r.launch_vel > 1.0
+        assert r.fly_omega < 0.1 * r.launch_vel
+        ts = float(w.model.opt.timestep)
+        for _ in range(int(1.2 / ts)):
+            rng.step(ts)
+        assert r.fly_omega > 0.85 * r.launch_vel
+    finally:
+        rng.close()
 
 
 def test_solve_shot_from_various_ranges():
@@ -97,6 +126,7 @@ def test_turret_arc_reaches_near_aim():
         w.data.qpos[qa + 3:qa + 7] = [math.cos(half), 0.0, 0.0, math.sin(half)]
         r.plane_yaw = yaw
         r.plane_yaw_init = True
+        r.fly_omega = r.launch_vel
         mujoco.mj_forward(w.model, w.data)
         sol = ex.compute_turret()
         assert sol["ok"] > 0.5, sol
@@ -128,6 +158,7 @@ def test_human_fire_zero_scatter_stable():
         w.data.qpos[qa + 3:qa + 7] = [math.cos(half), 0.0, 0.0, math.sin(half)]
         r.plane_yaw = yaw
         r.plane_yaw_init = True
+        r.fly_omega = r.launch_vel
         mujoco.mj_forward(w.model, w.data)
         vels = []
         for _ in range(5):
@@ -144,5 +175,32 @@ def test_human_fire_zero_scatter_stable():
             vels.append(w.data.qvel[va:va + 3].copy())
         for i in range(1, len(vels)):
             assert np.allclose(vels[0], vels[i], atol=1e-9)
+    finally:
+        rng.close()
+
+
+def test_fire_blocked_when_flywheel_cold():
+    rng = MatchRunner(seed=5, visuals=False, field_collision=False,
+                      human_alliance="red")
+    try:
+        w = rng.world
+        r = w.robots["A"]
+        ex = rng.executors["A"]
+        ex.human_locked = True
+        st = rng.observe().hives["red"].stances[0]
+        aim = ex._aim_point()
+        qa = w._qpos_adr(r.body)
+        w.data.qpos[qa] = st[0]
+        w.data.qpos[qa + 1] = st[1]
+        w.data.qpos[qa + 2] = 0.16
+        yaw = math.atan2(aim[1] - st[1], aim[0] - st[0])
+        half = 0.5 * yaw
+        w.data.qpos[qa + 3:qa + 7] = [math.cos(half), 0.0, 0.0, math.sin(half)]
+        r.plane_yaw = yaw
+        r.plane_yaw_init = True
+        r.fly_omega = 0.0
+        mujoco.mj_forward(w.model, w.data)
+        assert ex.compute_turret()["ok"] > 0.5
+        assert ex._fire_one() is False
     finally:
         rng.close()

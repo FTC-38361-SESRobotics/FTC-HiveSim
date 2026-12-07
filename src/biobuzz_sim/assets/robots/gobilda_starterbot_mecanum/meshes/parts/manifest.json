@@ -120,6 +120,9 @@
       "lod": "raw"
     }
   },
-  "notes": "Spatial face clustering from goBILDA STEP; frame uses voxel LOD to heal CAD face islands.",
-  "frame_voxel_pitch_m": 0.005
+  "notes": "Spatial face clustering from goBILDA STEP; frame uses voxel LOD to heal CAD face islands. Default visuals = procedural rails/wheels; set use_cad_* true for STEP parts.",
+  "frame_voxel_pitch_m": 0.005,
+  "use_cad_frame": false,
+  "use_cad_intake_launcher": false,
+  "use_cad_wheels": false
 }

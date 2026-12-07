@@ -122,6 +122,10 @@ python run_auto.py examples/auto/red_2bot.json --seed 7 --full     # 整场
 
 ## 历史版本
 
+### v0.8.4
+
+- SDK12 shim 底 + StarterBot 物理回迁、花园可达、web 脱敏、开环 AUTO 重标定
+
 ### v0.8.2
 - StarterBot：公开 CAD 降面部件、HARDWARE 对照、转换工具
 
