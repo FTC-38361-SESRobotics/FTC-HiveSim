@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -25,6 +25,7 @@ class MatchRunner:
     def __init__(self, seed: int = 7, visuals: bool = True,
                  field_collision: bool = True,
                  human_alliance: Optional[str] = None,
+                 human_cars: Optional[Sequence[str]] = None,
                  policies: Optional[Dict[str, Policy]] = None,
                  auto_only: bool = False,
                  auto_policy: Optional[object] = None,
@@ -54,10 +55,14 @@ class MatchRunner:
                 "red": ScriptedPolicy("red", self.rng),
                 "blue": ScriptedPolicy("blue", self.rng),
             }
-        if human_alliance in ("red", "blue"):
-            # 只接管一台；队友仍走同联盟 AI（传入自定义 policies 时同样生效）
-            self.manual = ManualPolicy(
-                ("A",) if human_alliance == "red" else ("C",))
+        cars: Optional[Tuple[str, ...]] = None
+        if human_cars:
+            cars = tuple(str(k) for k in human_cars if k in ("A", "B", "C", "D"))
+        elif human_alliance in ("red", "blue"):
+            # 兼容旧接口：红→A，蓝→C
+            cars = ("A",) if human_alliance == "red" else ("C",)
+        if cars:
+            self.manual = ManualPolicy(cars)
         self.policies = policies
         self.world.controller = self._control
 

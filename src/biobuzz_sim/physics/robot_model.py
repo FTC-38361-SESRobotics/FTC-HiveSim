@@ -296,9 +296,11 @@ def actuator_xml(key: str, fmt=lambda v: f"{v:.6g}", simple: bool = False) -> st
     launch_vel = MOTOR_LAUNCH_RPM * 2 * math.pi / 60.0
     out = []
     for wi in range(4):
+        # 堵转按规格；瞬时峰值放宽到 2.5× 以便克服多滚子接触
+        peak = MOTOR_DRIVE_STALL * 2.5
         out.append(f'    <velocity name="m_{key}{wi}" joint="wheel_{key}{wi}_j" '
-                   f'kv="8" ctrlrange="{-drive_vel:.1f} {drive_vel:.1f}" '
-                   f'forcerange="{-MOTOR_DRIVE_STALL:.3f} {MOTOR_DRIVE_STALL:.3f}"/>')
+                   f'kv="28" ctrlrange="{-drive_vel:.1f} {drive_vel:.1f}" '
+                   f'forcerange="{-peak:.3f} {peak:.3f}"/>')
     # CR 舵机不进执行器（CORE：舵机不进物理）；Java 侧只记功率。
     out.append(f'    <velocity name="m_{key}_intake" joint="intake_{key}0" kv="4" '
                f'ctrlrange="{-intake_vel:.1f} {intake_vel:.1f}" forcerange="-0.8 0.8"/>')
@@ -378,94 +380,157 @@ def _wheel_xy(wi: int) -> Tuple[float, float]:
     return (AXLE_SHIFT_X + fx * half_b, ly * half_t)
 
 
+def _append_chassis_pads(out: List[str], f, key: str, wheel_r: float) -> None:
+    """车架固连接触球（不跟轮铰转）。
+
+    垫若挂在 ``wheel_*`` 铰链体上，轮一转触点就飞离地面 → 穿地/抖动。
+    牵引改由平面 wrench；此处只负责稳定撑地。
+    """
+    pad_r = 0.014
+    for wi in range(4):
+        wx, wy = _wheel_xy(wi)
+        # 低摩擦：垫只负责撑地；平移/转向由平面 wrench 负责（高 μ 会把车粘死）
+        out.append(
+            f'      <geom name="wheel_{key}{wi}_pad" type="sphere" '
+            f'size="{f(pad_r)}" pos="{f(wx)} {f(wy)} {f(-(wheel_r - pad_r))}" '
+            f'friction="0.22 0.01 0.0005" solref="0.008 1" '
+            f'solimp="0.9 0.95 0.001" rgba="0.2 0.2 0.22 0.0" '
+            f'contype="4" conaffinity="1"/>')
+
+
+def _append_mecanum_rollers(out: List[str], f, wn: str, wy: float,
+                            wheel_r: float, n_rollers: int = 6,
+                            collide: bool = True) -> None:
+    """视觉滚子（纯装饰）。``collide`` 保留参数兼容旧调用，不再生成接触垫。"""
+    del collide  # 接触改由 ``_append_chassis_pads``
+    sign = -1.0 if wy < 0 else 1.0
+    L = 0.011
+    for ri in range(n_rollers):
+        th = 2 * math.pi * ri / n_rollers
+        px = (wheel_r - ROLLER_R) * math.cos(th)
+        pz = (wheel_r - ROLLER_R) * math.sin(th)
+        tx, tz = -math.sin(th), math.cos(th)
+        c45, s45 = math.cos(math.pi / 4), math.sin(math.pi / 4)
+        ux, uy, uz = c45 * tx, sign * s45, c45 * tz
+        out.append(f'        <body name="{wn}_r{ri}" pos="{f(px)} 0 {f(pz)}">')
+        out.append(f'          <joint name="{wn}_r{ri}_j" type="hinge" '
+                   f'axis="{f(ux)} {f(uy)} {f(uz)}" damping="0.001" '
+                   'armature="0.0002"/>')
+        out.append(f'          <inertial pos="0 0 0" mass="{f(ROLLER_MASS)}" '
+                   'diaginertia="1e-6 1e-6 1e-6"/>')
+        out.append(f'          <geom name="{wn}_r{ri}_g" type="capsule" '
+                   f'size="{f(ROLLER_R)}" '
+                   f'fromto="{f(-L*ux)} {f(-L*uy)} {f(-L*uz)} '
+                   f'{f(L*ux)} {f(L*uy)} {f(L*uz)}" '
+                   f'friction="0.4 0.05 0.002" rgba="0.28 0.28 0.3 1" '
+                   f'contype="0" conaffinity="0"/>')
+        out.append('        </body>')
+
 def build_simple_robot(key: str, name: str, x: float, y: float,
                        fmt=lambda v: f"{v:.6g}",
                        color: Tuple[float, float, float, float] = (0.85, 0.15, 0.15, 1.0),
                        cad_mesh: bool = False,
                        ) -> RobotBuild:
-    """goBILDA StarterBot Mecanum：CAD 轮位 + 结构化/分部件可视 + 简化碰撞。
+    """goBILDA StarterBot Mecanum：结构碰撞 + 电机质量 + 接触滚子驱动。
 
-    碰撞仍用盒/球轮（稳定）。cad_mesh=True 且 parts 齐备时挂 STEP 分部件网格
-    （轮随关节转）；否则回退程序化框架。CR 舵机仅几何占位（不进动力学）。
+    - 车架：U 槽/横梁/裙边 **有质量有碰撞**（不再一块隐形大板扛一切）
+    - 电机：四驱动壳体带真实质量，装在轮内侧
+    - 轮：铰链 + velocity 执行器；**6 接触滚子**落地；CAD 轮网格纯视觉
+    - CR 舵机仅几何占位（CORE：不进动力学）
     """
     f = fmt
     wheel_r = WHEEL_R
-    body_mass = 12.5
     floor_z = -0.02
-    # 平面地板：轮心 = floor_z + wheel_r（勿写成 wheel_r - floor_z，会悬空）
-    spawn_z = wheel_r + floor_z          # ≈0.032
-    skirt_half = 0.226
-    skirt_t = 0.006
-    skirt_hz = 0.095
-    skirt_cz = 0.045                     # 底边略高于地面，避免插进地板
-    chassis_hx, chassis_hy, chassis_hz = 0.192, 0.175, 0.055
-    chassis_cz = 0.02
+    # 1.5 mm 预压：保证四垫持续接触，避免「刚贴地就跳开」接触闪断
+    spawn_z = wheel_r + floor_z - 0.0015
     al = (0.72, 0.72, 0.75, 1.0)
     dark = (0.12, 0.12, 0.14, 1.0)
     parts = starterbot_parts_manifest() if cad_mesh else None
     use_cad_wheels = bool(parts and parts.get("use_cad_wheels"))
     use_cad_frame = bool(parts and parts.get("use_cad_frame")
                          and (parts.get("parts") or {}).get("frame"))
-    # 有 CAD 可视件时隐藏半透明碰撞盒
-    hide_col = use_cad_wheels or use_cad_frame
-    mask = ('contype="16" conaffinity="21" group="3"' if hide_col
-            else 'contype="16" conaffinity="21"')
-    vis0 = 'contype="0" conaffinity="0"'
+    # 车架 ct=2 aff=10(墙bit3+他车bit1)：不碰地板/球，避免被球顶飞、铲地抖动。
+    # group=0：默认渲染开 0/1/2。
+    struct = 'contype="2" conaffinity="10" group="0"'
+    vis0 = 'contype="0" conaffinity="0" group="0"'
+    # 结构/电机必须看得见：有 CAD 车架时轨略透，否则实心铝色；电机始终不透明
+    col_a = "0.25" if use_cad_frame else "1"
+    motor_a = "1"
 
-    col_a = "0.04" if hide_col else "0.15"
-    skirt_a = "0.06" if hide_col else "0.35"
+    rail_m = _rail_mass(ROBOT_L)
+    cross_m = _rail_mass(ROBOT_W)
+    motor_m = MOTOR_DRIVE_MASS
+    hub_m = 0.35
+    batt_m = 0.55
+    tower_m = 0.40
+    structure_mass = (
+        2.0 * rail_m + 2.0 * cross_m + 4.0 * motor_m
+        + hub_m + batt_m + tower_m + 0.8)
+    body_mass = structure_mass + 4.0 * WHEEL_MASS + FLYWHEEL_MASS + 0.5
+
     out = [f'    <body name="{name}" pos="{f(x)} {f(y)} {f(spawn_z)}">',
            '      <freejoint/>',
-           f'      <inertial pos="0 0 0.02" mass="{f(body_mass)}" '
-           f'diaginertia="{f(body_mass*0.05)} {f(body_mass*0.05)} {f(body_mass*0.08)}"/>',
-           f'      <geom name="{name}_chassis" type="box" '
-           f'size="{f(chassis_hx)} {f(chassis_hy)} {f(chassis_hz)}" '
-           f'pos="0 0 {f(chassis_cz)}" mass="{f(body_mass)}" friction="0.5" '
-           f'rgba="{f(color[0]*0.35)} {f(color[1]*0.35)} {f(color[2]*0.35)} {col_a}" '
-           f'{mask}/>']
+           f'      <inertial pos="0 0 0.04" mass="{f(body_mass)}" '
+           f'diaginertia="{f(body_mass*0.045)} {f(body_mass*0.045)} '
+           f'{f(body_mass*0.07)}"/>']
+
+    # ---- 结构轨（碰撞 + 质量；锐利轮廓；底边抬高，避免沉车时铲地）----
+    for sy in (+1.0, -1.0):
+        out.append(f'      <geom name="{name}_rail_y{sy:+.0f}" type="box" '
+                   f'pos="0 {f(sy * (ROBOT_W * 0.5 - 0.012))} 0.022" '
+                   f'size="{f(ROBOT_L * 0.5)} 0.012 0.018" '
+                   f'mass="{f(rail_m)}" friction="0.45" '
+                   f'rgba="{f(al[0])} {f(al[1])} {f(al[2])} {col_a}" {struct}/>')
+    for sx in (+1.0, -1.0):
+        out.append(f'      <geom name="{name}_rail_x{sx:+.0f}" type="box" '
+                   f'pos="{f(sx * (ROBOT_L * 0.5 - 0.012))} 0 0.022" '
+                   f'size="0.012 {f(ROBOT_W * 0.5 - 0.02)} 0.018" '
+                   f'mass="{f(cross_m)}" friction="0.45" '
+                   f'rgba="{f(al[0])} {f(al[1])} {f(al[2])} {col_a}" {struct}/>')
+    # 防撞裙：底边抬到 ~body_z+0.03，沉车也不铲地
+    skirt_half, skirt_t, skirt_hz, skirt_cz = 0.226, 0.006, 0.045, 0.075
     for sy in (+1.0, -1.0):
         out.append(f'      <geom name="{name}_skirt_y{sy:+.0f}" type="box" '
                    f'pos="0 {f(sy * (skirt_half - skirt_t))} {f(skirt_cz)}" '
-                   f'size="{f(skirt_half)} {f(skirt_t)} {f(skirt_hz)}" mass="0" '
+                   f'size="{f(skirt_half)} {f(skirt_t)} {f(skirt_hz)}" mass="0.05" '
                    f'friction="0.4" rgba="{f(color[0]*0.5)} {f(color[1]*0.5)} '
-                   f'{f(color[2]*0.5)} {skirt_a}" {mask}/>')
+                   f'{f(color[2]*0.5)} {col_a}" {struct}/>')
     for sx in (+1.0, -1.0):
         out.append(f'      <geom name="{name}_skirt_x{sx:+.0f}" type="box" '
                    f'pos="{f(sx * (skirt_half - skirt_t))} 0 {f(skirt_cz)}" '
-                   f'size="{f(skirt_t)} {f(skirt_half)} {f(skirt_hz)}" mass="0" '
+                   f'size="{f(skirt_t)} {f(skirt_half)} {f(skirt_hz)}" mass="0.05" '
                    f'friction="0.4" rgba="{f(color[0]*0.5)} {f(color[1]*0.5)} '
-                   f'{f(color[2]*0.5)} {skirt_a}" {mask}/>')
+                   f'{f(color[2]*0.5)} {col_a}" {struct}/>')
 
-    # Hybrid: procedural chassis by default (STEP frame opt-in via manifest).
+    # ---- 驱动电机壳体（有质量，装在轮内侧）----
+    for wi in range(4):
+        wx, wy = _wheel_xy(wi)
+        iny = -0.04 if wy > 0 else 0.04
+        out.append(f'      <geom name="{name}_motor{wi}" type="cylinder" '
+                   f'pos="{f(wx)} {f(wy + iny)} {f(0.035)}" '
+                   f'size="0.022 0.045" euler="1.5707963 0 0" '
+                   f'mass="{f(motor_m)}" friction="0.4" '
+                   f'rgba="0.95 0.78 0.12 {motor_a}" {struct}/>')
+    out.append(f'      <geom name="{name}_hub" type="box" '
+               f'pos="0.02 0 {f(0.045)}" '
+               f'size="{f(CONTROL_HUB[0]*0.5)} {f(CONTROL_HUB[1]*0.5)} '
+               f'{f(CONTROL_HUB[2]*0.5)}" mass="{f(hub_m)}" '
+               f'rgba="{f(dark[0])} {f(dark[1])} {f(dark[2])} 1" {vis0}/>')
+    out.append(f'      <geom name="{name}_batt" type="box" '
+               f'pos="-0.08 {f(-0.08)} {f(0.03)}" '
+               f'size="{f(BATTERY[0]*0.5)} {f(BATTERY[1]*0.5)} '
+               f'{f(BATTERY[2]*0.5)}" mass="{f(batt_m)}" '
+               f'rgba="0.08 0.08 0.1 1" {vis0}/>')
+    out.append(f'      <geom name="{name}_tower" type="box" '
+               f'pos="{f(-0.088)} 0 {f(0.044 + 0.132)}" '
+               f'size="0.024 0.092 0.132" mass="{f(tower_m)}" '
+               f'rgba="{f(al[0])} {f(al[1])} {f(al[2])} {col_a}" {struct}/>')
+
     if use_cad_frame:
         out.append(
             f'      <geom name="{name}_cad_frame" type="mesh" mesh="sb_frame" '
-            f'rgba="{f(al[0])} {f(al[1])} {f(al[2])} 1" {vis0}/>')
+            f'mass="0" rgba="{f(al[0])} {f(al[1])} {f(al[2])} 1" {vis0}/>')
     else:
-        rail_z = 0.0
-        for sy in (+1.0, -1.0):
-            out.append(f'      <geom name="{name}_rail_y{sy:+.0f}" type="box" '
-                       f'pos="0 {f(sy * (ROBOT_W * 0.5 - 0.012))} {f(rail_z)}" '
-                       f'size="{f(ROBOT_L * 0.5)} 0.012 0.024" mass="0" '
-                       f'rgba="{f(al[0])} {f(al[1])} {f(al[2])} 1" {vis0}/>')
-        for sx in (+1.0, -1.0):
-            out.append(f'      <geom name="{name}_rail_x{sx:+.0f}" type="box" '
-                       f'pos="{f(sx * (ROBOT_L * 0.5 - 0.012))} 0 {f(rail_z)}" '
-                       f'size="0.012 {f(ROBOT_W * 0.5 - 0.02)} 0.024" mass="0" '
-                       f'rgba="{f(al[0])} {f(al[1])} {f(al[2])} 1" {vis0}/>')
-        out.append(f'      <geom name="{name}_hub" type="box" '
-                   f'pos="0.02 0 {f(0.045)}" '
-                   f'size="{f(CONTROL_HUB[0]*0.5)} {f(CONTROL_HUB[1]*0.5)} '
-                   f'{f(CONTROL_HUB[2]*0.5)}" mass="0" '
-                   f'rgba="{f(dark[0])} {f(dark[1])} {f(dark[2])} 1" {vis0}/>')
-        out.append(f'      <geom name="{name}_batt" type="box" '
-                   f'pos="-0.08 {f(-0.08)} {f(0.03)}" '
-                   f'size="{f(BATTERY[0]*0.5)} {f(BATTERY[1]*0.5)} '
-                   f'{f(BATTERY[2]*0.5)}" mass="0" rgba="0.08 0.08 0.1 1" {vis0}/>')
-        out.append(f'      <geom name="{name}_tower" type="box" '
-                   f'pos="{f(-0.088)} 0 {f(0.044 + 0.132)}" '
-                   f'size="0.024 0.092 0.132" mass="0" '
-                   f'rgba="{f(al[0])} {f(al[1])} {f(al[2])} 1" {vis0}/>')
         hq = math.cos(HOOD_TILT / 2.0)
         hy = -math.sin(HOOD_TILT / 2.0)
         out.append(f'      <body name="hood_{key}" pos="{f(0.026)} 0 {f(0.175)}" '
@@ -479,11 +544,10 @@ def build_simple_robot(key: str, name: str, x: float, y: float,
                        f'pos="{f(0.224)} {f(sy)} {f(0.039)}" '
                        f'size="0.036 0.012" rgba="0.2 0.2 0.22 1" {vis0}/>')
 
-    # 联盟防撞杠 + 车顶辨识（CAD / 程序化都保留）
     for sy in (+1.0, -1.0):
         out.append(f'      <geom name="{name}_bump_y{sy:+.0f}" type="box" '
                    f'pos="0 {f(sy * (skirt_half + 0.002))} {f(0.06)}" '
-                   f'size="{f(skirt_half * 0.9)} 0.008 0.022" mass="0" '
+                   f'size="{f(skirt_half * 0.9)} 0.008 0.022" mass="0.02" '
                    f'rgba="{f(color[0])} {f(color[1])} {f(color[2])} 1" {vis0}/>')
     out.append(f'      <geom name="{name}_tag0" type="box" pos="0 0 0.11" '
                f'size="0.035 0.035 0.01" mass="0" rgba="1 1 1 1" {vis0}/>')
@@ -494,22 +558,23 @@ def build_simple_robot(key: str, name: str, x: float, y: float,
         out.append(f'      <geom name="{name}_tag2" type="box" pos="0.045 0 0.122" '
                    f'size="0.016 0.016 0.008" mass="0" rgba="1 1 1 1" {vis0}/>')
 
-    # ---- intake（程序化；STEP 进球簇仍碎，暂不挂）----
+    # ---- intake：可碰球 ----
     ix, iy, iz = 0.185, -0.009, 0.088
     out.append(f'      <body name="intake_{key}0_b" pos="{f(ix)} {f(iy)} {f(iz)}">')
     out.append(f'        <joint name="intake_{key}0" type="hinge" axis="0 1 0" '
                'damping="0.002"/>')
     out.append('        <inertial pos="0 0 0" mass="0.08" diaginertia="1e-4 2e-4 1e-4"/>')
+    # intake 不与球做物理碰撞（拾取是运动学），避免扫球时把底盘顶歪
     out.append(f'        <geom name="intake_{key}0_g" type="cylinder" '
                f'size="{f(INTAKE_R)} {f(INTAKE_W * 0.5)}" euler="1.5707963 0 0" '
-               f'friction="1.5" rgba="0.15 0.15 0.15 1" {vis0}/>')
+               'friction="1.5" rgba="0.15 0.15 0.15 1" '
+               'contype="0" conaffinity="0"/>')
     for kseg, sy in enumerate((-0.06, -0.02, 0.02, 0.06)):
         out.append(f'        <geom name="intake_{key}_g{kseg}" type="cylinder" '
                    f'pos="0 {f(sy)} 0" size="{f(INTAKE_R + 0.002)} 0.012" '
                    f'euler="1.5707963 0 0" rgba="0.95 0.55 0.12 1" {vis0}/>')
     out.append('      </body>')
 
-    # ---- launcher + Hogback ----
     lx, ly, lz = -0.040, -0.005, 0.172
     out.append(f'      <body name="launcher_{key}" pos="{f(lx)} {f(ly)} {f(lz)}">')
     out.append('        <inertial pos="0 0 0" mass="0.25" diaginertia="2e-3 3e-3 2e-3"/>')
@@ -521,7 +586,7 @@ def build_simple_robot(key: str, name: str, x: float, y: float,
     out.append(f'          <geom name="launch_{key}0_g" type="cylinder" '
                f'size="{f(FLYWHEEL_R)} {f(FLYWHEEL_W * 0.5)}" '
                'euler="1.5707963 0 0" friction="1.8" '
-               f'rgba="0.85 0.2 0.15 1" contype="8" conaffinity="4"/>')
+               'rgba="0.85 0.2 0.15 1" contype="8" conaffinity="4"/>')
     out.append('        </body>')
     out.append(f'        <geom name="{name}_windmill" type="box" '
                f'pos="{f(0.04)} 0 {f(-0.02)}" size="0.018 0.004 0.018" '
@@ -537,53 +602,34 @@ def build_simple_robot(key: str, name: str, x: float, y: float,
                f'rgba="0.35 0.75 0.45 0.0" {vis0}/>')
     out.append('      </body>')
 
-    # ---- 四麦轮 ----
+    # ---- 车架固连撑地垫（先于轮，名称仍 wheel_*_pad 兼容测试）----
+    _append_chassis_pads(out, f, key, wheel_r)
+
+    # ---- 四麦轮：铰链只转视觉；牵引 = 垫摩擦支撑 + 平面 wrench ----
     wheels: List[str] = []
     act: List[str] = []
     for wi in range(4):
         wx, wy = _wheel_xy(wi)
         wn = f"wheel_{key}{wi}"
         out.append(f'      <body name="{wn}" pos="{f(wx)} {f(wy)} 0">')
-        out.append(f'        <joint name="{wn}_j" type="hinge" axis="0 1 0" damping="0.005"/>')
+        out.append(f'        <joint name="{wn}_j" type="hinge" axis="0 1 0" '
+                   'damping="0.008" armature="0.001"/>')
         out.append(f'        <inertial pos="0 0 0" mass="{f(WHEEL_MASS)}" '
                    'diaginertia="4e-4 2e-4 4e-4"/>')
-        drive_a = "0.15" if use_cad_wheels else "1"
-        out.append(f'        <geom name="{wn}_drive" type="sphere" size="{f(wheel_r)}" '
-                   f'friction="0.8 0.05 0.002" rgba="0.08 0.08 0.08 {drive_a}" '
-                   f'{mask}/>')
+        out.append(f'        <geom name="{wn}_hub" type="cylinder" '
+                   f'size="{f(wheel_r * 0.42)} 0.010" euler="1.5707963 0 0" '
+                   f'rgba="0.18 0.18 0.2 1" {vis0}/>')
         if use_cad_wheels:
             wpn = _WHEEL_PART_NAMES[wi]
+            # mass=0 必须：否则编译器按惯性主轴重定向 mesh → 轮相对铰链「拧歪」
             out.append(
                 f'        <geom name="{wn}_cad" type="mesh" mesh="sb_{wpn}" '
-                f'rgba="0.12 0.12 0.12 1" {vis0}/>')
-        else:
-            out.append(f'        <geom name="{wn}_hub" type="cylinder" '
-                       f'size="{f(wheel_r * 0.55)} 0.012" euler="1.5707963 0 0" '
-                       f'rgba="0.25 0.25 0.28 1" {vis0}/>')
-            sign = -1.0 if wy < 0 else 1.0
-            for ri in range(8):
-                th = 2 * math.pi * ri / 8
-                px = (wheel_r - ROLLER_R) * math.cos(th)
-                pz = (wheel_r - ROLLER_R) * math.sin(th)
-                tx, tz = -math.sin(th), math.cos(th)
-                c45, s45 = math.cos(math.pi / 4), math.sin(math.pi / 4)
-                ux, uy, uz = c45 * tx, sign * s45, c45 * tz
-                L = 0.011
-                out.append(f'        <body name="{wn}_r{ri}" pos="{f(px)} 0 {f(pz)}">')
-                out.append(f'          <joint name="{wn}_r{ri}_j" type="hinge" '
-                           f'axis="{f(ux)} {f(uy)} {f(uz)}" damping="0" armature="0.0002"/>')
-                out.append('          <inertial pos="0 0 0" mass="0.008" '
-                           'diaginertia="1e-6 1e-6 1e-6"/>')
-                out.append(f'          <geom name="{wn}_r{ri}_g" type="capsule" '
-                           f'size="{f(ROLLER_R)}" '
-                           f'fromto="{f(-L*ux)} {f(-L*uy)} {f(-L*uz)} '
-                           f'{f(L*ux)} {f(L*uy)} {f(L*uz)}" '
-                           f'rgba="0.4 0.4 0.4 1" {vis0}/>')
-                out.append('        </body>')
+                f'mass="0" rgba="0.18 0.18 0.2 1" {vis0}/>')
+        _append_mecanum_rollers(out, f, wn, wy, wheel_r, n_rollers=4,
+                                collide=False)
         out.append('      </body>')
         wheels.append(wn)
         act.append(f'{wn}_j')
-
     out.append('    </body>')
     return RobotBuild(xml="\n".join(out), body=name, wheel_joints=wheels,
                       wheel_actuators=act, mass=body_mass)

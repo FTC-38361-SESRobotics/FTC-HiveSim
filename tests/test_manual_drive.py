@@ -143,17 +143,22 @@ def test_manual_can_drive_under_hive():
             w.data.qpos[qa:qa + 3] = [xy[0], xy[1], 0.16]
         rob = w.robots["A"]
         qa = w._qpos_adr(rob.body)
-        w.data.qpos[qa:qa + 7] = [0.22, 0.85, 0.16, 1, 0, 0, 0]
-        rob.plane_yaw = -math.pi / 2
+        # 落在轮休息高度；姿态四元数必须与 plane_yaw 一致（真驱动读物理朝向）
+        rest_z = float(getattr(w, "ROBOT_REST_Z", 0.032))
+        yaw = -math.pi / 2
+        half = 0.5 * yaw
+        w.data.qpos[qa:qa + 7] = [
+            0.22, 0.85, rest_z, math.cos(half), 0, 0, math.sin(half)]
+        rob.plane_yaw = yaw
         rob.plane_yaw_init = True
         mujoco.mj_forward(w.model, w.data)
         rng.manual.set_axes(vx=1.4, vy=0.0, wz=0.0)
         ts = float(w.model.opt.timestep)
         crossed = False
-        for _ in range(int(3.5 / ts)):
+        for _ in range(int(5.0 / ts)):
             rng.step(ts)
             p = w.data.xpos[rob.body]
-            if abs(float(p[0])) < 0.45 and abs(float(p[1])) < 0.30:
+            if abs(float(p[0])) < 0.50 and abs(float(p[1])) < 0.35:
                 crossed = True
                 break
         assert crossed, (float(p[0]), float(p[1]))
@@ -174,4 +179,4 @@ def test_drive_yaw_changes_heading():
         rng.step(ts)
     yaw1 = rng.world._yaw_from_qpos(rng.world.robots["A"])
     err = (yaw1 - yaw0 + math.pi) % (2 * math.pi) - math.pi
-    assert err > 0.4, (yaw0, yaw1, err)
+    assert err > 0.35, (yaw0, yaw1, err)

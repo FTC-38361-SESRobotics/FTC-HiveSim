@@ -54,14 +54,17 @@ from biobuzz_sim.gui.camera import (  # noqa: E402
 )
 from biobuzz_sim.gui.theme import BG, BTN_BG, BTN_ON, FG, MUTED  # noqa: E402
 
+_HUMAN_SEAT_VALUES = ("off", "red_a", "blue_c", "red_ab")
+
 
 def _make_renderer(model, w: int, h: int):
     import mujoco
     return mujoco.Renderer(model, height=h, width=w)
 
 
-def _render(world, renderer, cam: OrbitCam):
-    return render_rgb(renderer, world.data, cam, world=world)
+def _render(world, renderer, cam: OrbitCam, overlays=None, cam_obj=None):
+    return render_rgb(renderer, world.data, cam, world=world,
+                      overlays=overlays, cam_obj=cam_obj)
 
 
 # ---------------------------------------------------------------- 主循环
@@ -149,9 +152,21 @@ def _handoff_to_ai(m, jm, bus, rng):
 def _run_gui(cfg, seed, java_class, bus_dir, classes, speed: float,
              until: float, hold_ticks: int, mode: str = "auto_only",
              alliance: str = "red") -> dict:
+    import math
     import tkinter as tk
 
+    import mujoco
+    import numpy as np
     from PIL import Image, ImageTk
+
+    from biobuzz_sim.gui import gamepad as gp
+    from biobuzz_sim.gui.aim_map import make_overlay
+    from biobuzz_sim.gui.driver_panel import ControlsHelp, DriverPanel
+    from biobuzz_sim.gui.human_seats import (
+        SEAT_MODES, alliance_of_key, resolve_seat,
+    )
+    from biobuzz_sim.gui.manual_binds import ManualBinder, tk_key_to_code
+    from biobuzz_sim.match.policies import ManualPolicy, ScriptedPolicy
 
     m, jm, bus, rng = _build_match(
         cfg, seed, java_class, bus_dir, classes, True, mode=mode,
@@ -175,6 +190,8 @@ def _run_gui(cfg, seed, java_class, bus_dir, classes, speed: float,
 
     renderer = _make_renderer(w.model, W, H)
     cam = OrbitCam("overview")
+    cam_obj = mujoco.MjvCamera()
+    cam_obj.type = mujoco.mjtCamera.mjCAMERA_FREE
     photo_ref = {"photo": None, "item": None, "rgb": None}
     state = {
         "prev_seq": -1,
@@ -191,8 +208,188 @@ def _run_gui(cfg, seed, java_class, bus_dir, classes, speed: float,
         sp = max(float(state["speed"]), 1e-6)
         state["t0"] = time.perf_counter() - m.clock.t / sp
 
+    # ---- 人机接管（仅 full 模式 TELEOP）
+    seat_var = tk.StringVar(value="off")
+    manual = {"on": False}
+    driver_hud = DriverPanel(canvas)
+    driver_hud.set_visible(False)
+    controls_help = ControlsHelp(canvas)
+    binder = ManualBinder()
+    drive_state = {
+        "lock": False, "cam_i": 0, "made": 0, "ui": True,
+        "aim_map": False, "keys": ("A",), "drive": "A",
+    }
+
+    def _clear_human_locks():
+        for ex in m.executors.values():
+            ex.human_locked = False
+            ex.manual_intake = None
+
+    def _apply_seat(mode_key: str):
+        if mode_key == "off":
+            keys, drive, _label = ((), "A", "关")
+        else:
+            keys, drive, _label = resolve_seat(mode_key)
+        drive_state["keys"] = keys if keys else ("A",)
+        drive_state["drive"] = drive
+        _clear_human_locks()
+        if mode_key == "off":
+            m.manual = None
+            manual["on"] = False
+            driver_hud.set_visible(False)
+            binder.blur()
+            return
+        m.manual = ManualPolicy(keys, drive_key=drive)
+        als = {alliance_of_key(k) for k in keys}
+        for al in ("red", "blue"):
+            if al in als and not isinstance(m.policies.get(al), ScriptedPolicy):
+                m.policies[al] = ScriptedPolicy(al, m.rng)
+            elif al not in als:
+                m.policies[al] = ScriptedPolicy(al, m.rng)
+        for k in keys:
+            ex = m.executors.get(k)
+            if ex is not None:
+                ex.human_locked = True
+                ex.manual_intake = False
+        manual["on"] = True
+        live = m.clock.phase == "TELEOP"
+        driver_hud.set_visible(drive_state["ui"] and live)
+        _, _, label = resolve_seat(mode_key)
+        driver_hud.title.set(f"HiveSim · {label}")
+        binder.blur()
+
+    def on_seat_change(*_a):
+        _apply_seat(seat_var.get())
+
+    def _manual_live() -> bool:
+        return (manual["on"] and m.manual is not None
+                and m.clock.phase == "TELEOP")
+
+    def _driver_snapshot():
+        key = drive_state.get("drive", "A")
+        r = w.robots[key]
+        al = alliance_of_key(key)
+        kinds = [w.elements[bid]["kind"] for bid in r.carried]
+        ex = m.executors[key]
+        err = math.degrees(ex._aim_error())
+        adr = w._qvel_adr(r.body)
+        spd = float(np.linalg.norm(w.data.qvel[adr:adr + 2]))
+        mode_key = seat_var.get()
+        lab = SEAT_MODES.get(mode_key, ("", "", "人机"))[2]
+        return {
+            "name": f"HiveSim · {lab}",
+            "meta": "Java 观赛 TELEOP",
+            "carried_kinds": kinds,
+            "zone": "自动炮台 · 锁 HIVE" if drive_state["lock"] else "场地移动",
+            "has_pollen": any("POLLEN" in k for k in kinds),
+            "has_nectar": any(k.startswith("NECTAR") for k in kinds),
+            "aim_err_deg": err,
+            "pitch_deg": float(math.degrees(ex.turret.get("pitch", 0.0)))
+            if kinds else 0.0,
+            "shot_speed": float(ex.turret.get("speed", 0.0)) if kinds else 0.0,
+            "fly_target": (
+                float(ex.compute_turret()["rpm"]) if kinds else
+                driver_hud.fly_rpm * 0.9),
+            "turret_ok": float(ex.turret.get("ok", 0.0)) if kinds else 0.0,
+            "hive": f"{'红' if al == 'red' else '蓝'} HIVE",
+            "tip_pct": 0.0,
+            "shots": ex.shots,
+            "made": drive_state["made"],
+            "speed_in_s": spd / 0.0254,
+        }
+
+    def _apply_manual_intent() -> None:
+        pol = m.manual
+        if not manual["on"] or pol is None:
+            return
+        if m.clock.phase != "TELEOP":
+            for hk in drive_state.get("keys", ("A",)):
+                pol.set_axes(0.0, 0.0, 0.0, key=hk)
+                ex0 = m.executors.get(hk)
+                if ex0 is not None:
+                    ex0.manual_intake = False
+            binder.blur()
+            return
+        keys = drive_state.get("keys", ("A",))
+        drive = drive_state.get("drive", keys[0])
+        intent = binder.poll("primary")
+        vx, vy, wz = intent.vx, intent.vy, intent.wz
+        pad = gp.read_axes(0)
+        if pad is not None:
+            lx, ly, rx = pad
+            vx = float(np.clip(vx / ManualPolicy.MAX_VX + ly, -1.0, 1.0)
+                       * ManualPolicy.MAX_VX)
+            vy = float(np.clip(vy / ManualPolicy.MAX_VY - lx, -1.0, 1.0)
+                       * ManualPolicy.MAX_VY)
+            wz = float(np.clip(wz / ManualPolicy.MAX_WZ - rx, -1.0, 1.0)
+                       * ManualPolicy.MAX_WZ)
+        ex = m.executors[drive]
+        sol = ex.compute_turret() if ex.robot.carried else None
+        if drive_state["lock"] and ex.robot.carried:
+            err = ex._aim_error()
+            assist = float(np.clip(3.0 * err, -ManualPolicy.MAX_WZ,
+                                   ManualPolicy.MAX_WZ))
+            if abs(vx) + abs(vy) + abs(wz) < 1e-6:
+                wz = assist
+            else:
+                wz = float(np.clip(wz + 0.7 * assist,
+                                   -ManualPolicy.MAX_WZ, ManualPolicy.MAX_WZ))
+            if intent.aim_nudge:
+                wz += intent.aim_nudge * 1.2
+            if sol is not None:
+                driver_hud.fly_target = float(sol["rpm"])
+        elif sol is not None:
+            driver_hud.fly_target = float(sol["rpm"]) * 0.85
+        pol.set_axes(vx=vx, vy=vy, wz=wz, key=drive)
+        ex.human_locked = True
+        ex.manual_intake = bool(intent.intake)
+        if len(keys) >= 2:
+            sec = binder.poll("secondary")
+            pol.set_axes(vx=sec.vx, vy=sec.vy, wz=sec.wz, key=keys[1])
+            ex2 = m.executors.get(keys[1])
+            if ex2 is not None:
+                ex2.human_locked = True
+        if intent.shoot_edge or intent.force_edge:
+            before = ex.shots
+            loose = 55.0 if drive_state["lock"] else 45.0
+            if ex.force_fire(loose_deg=loose) and ex.shots > before:
+                drive_state["made"] += 1
+        elif intent.outtake_edge:
+            ex.outtake_one()
+        if intent.lock_edge:
+            drive_state["lock"] = not drive_state["lock"]
+            driver_hud.lock_on = drive_state["lock"]
+        if intent.camera_edge:
+            drive_state["cam_i"] = (drive_state["cam_i"] + 1) % len(PRESET_ORDER)
+            set_cam(PRESET_ORDER[drive_state["cam_i"]])
+        if intent.pause_edge:
+            toggle_pause()
+        if intent.hide_ui_edge:
+            drive_state["ui"] = not drive_state["ui"]
+            driver_hud.set_visible(drive_state["ui"] and _manual_live())
+        if intent.help_edge:
+            controls_help.toggle()
+        if intent.map_edge:
+            drive_state["aim_map"] = not drive_state["aim_map"]
+        if intent.drive_focus_edge:
+            set_cam(f"follow_{drive}")
+
+    def _shot_overlay():
+        if not _manual_live():
+            return None
+        drive = drive_state.get("drive", "A")
+        keys = drive_state.get("keys", (drive,))
+        ex = m.executors.get(drive)
+        arc = None
+        if ex is not None and ex.robot.carried:
+            arc = ex.predict_shot_arc()
+        if drive_state.get("aim_map"):
+            al = alliance_of_key(drive)
+            return make_overlay(w, al, keys, arc)
+        return arc
+
     def draw():
-        img = _render(w, renderer, cam)
+        img = _render(w, renderer, cam, overlays=_shot_overlay(), cam_obj=cam_obj)
         photo_ref["rgb"] = img
         cw = max(1, canvas.winfo_width())
         ch = max(1, canvas.winfo_height())
@@ -264,6 +461,16 @@ def _run_gui(cfg, seed, java_class, bus_dir, classes, speed: float,
         cam_btns[name] = b
     tk.Label(bar, text="P 暂停 · 1-5 视角", bg=BG, fg=MUTED,
              font=("Microsoft YaHei UI", 9)).pack(side="left", padx=6)
+    if mode == "full":
+        tk.Label(bar, text="人手", bg=BG, fg="#9fe3b0",
+                 font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(8, 2))
+        seat_menu = tk.OptionMenu(bar, seat_var, *_HUMAN_SEAT_VALUES)
+        seat_menu.config(bg=BTN_BG, fg="#ffffff", highlightthickness=0,
+                         font=("Microsoft YaHei UI", 9))
+        seat_menu.pack(side="left", padx=2)
+        seat_var.trace_add("write", lambda *_: on_seat_change())
+        tk.Label(bar, text="TELEOP · ` 键位 · G 地图", bg=BG, fg="#6d7883",
+                 font=("Consolas", 9)).pack(side="left", padx=4)
 
     def _step_once():
         """AUTO：Java 步进；之后：纯 MatchRunner 步进。"""
@@ -277,7 +484,42 @@ def _run_gui(cfg, seed, java_class, bus_dir, classes, speed: float,
                 break
             m.step(ts)
 
+    def _on_key_press(e):
+        code = tk_key_to_code(e)
+        if code in ("plus", "equal"):
+            set_speed(min(4.0, state["speed"] * 2.0 if state["speed"] < 1.0
+                          else state["speed"] + 1.0))
+            return
+        if code == "minus":
+            set_speed(0.5 if state["speed"] <= 1.0 else max(0.5,
+                                                              state["speed"] - 1.0))
+            return
+        if not manual["on"] or m.clock.phase != "TELEOP":
+            if code in ("p", "escape"):
+                toggle_pause()
+            if code in ("grave", "h", "slash"):
+                controls_help.toggle()
+            return
+        binder.press(code)
+
+    def _on_key_release(e):
+        binder.release(tk_key_to_code(e))
+
     def tick():
+        if manual["on"]:
+            _apply_manual_intent()
+            live = _manual_live()
+            driver_hud.set_visible(drive_state["ui"] and live)
+            if live:
+                try:
+                    driver_hud.update(_driver_snapshot())
+                except Exception:            # noqa: BLE001
+                    pass
+            if m.clock.phase == "TELEOP":
+                for hk in drive_state.get("keys", ("A",)):
+                    ex_h = m.executors.get(hk)
+                    if ex_h is not None:
+                        ex_h.human_locked = True
         # 结束条件
         if state["done"] or m.finished or m.clock.t >= until:
             state["done"] = True
@@ -341,8 +583,9 @@ def _run_gui(cfg, seed, java_class, bus_dir, classes, speed: float,
         root.after(min(delay, 33), tick)
 
     bind_orbit_mouse(canvas, cam)
-    root.bind("<KeyPress-p>", toggle_pause)
-    root.bind("<KeyPress-P>", toggle_pause)
+    root.bind("<KeyPress>", _on_key_press)
+    root.bind("<KeyRelease>", _on_key_release)
+    root.bind("<FocusOut>", lambda _e: binder.blur())
     for i, name in enumerate(PRESET_ORDER[:5]):
         root.bind(f"<KeyPress-{i + 1}>",
                   lambda e, n=name: set_cam(n))

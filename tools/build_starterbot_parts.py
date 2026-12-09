@@ -1,8 +1,11 @@
-"""从 goBILDA StarterBot STEP 提取大部件可视网格。
+"""从 goBILDA StarterBot 装配体 STEP 提取车架等可视网格。
 
 不做整车 split（太慢/易碎）。按三角面中心空间归类：
   wheel_LF/RF/LB/RB / intake / launcher / frame
 并丢掉过小三角面（螺丝级）。
+
+麦轮请用独立 STEP 管线（装配体里轮壳是碎面，区域裁切不可用）::
+    python tools/build_mecanum_wheels.py --download
 
 用法（local/）::
     python tools/build_starterbot_parts.py
@@ -206,9 +209,12 @@ def export_parts(mesh, face_map: dict[str, np.ndarray], out_dir: Path,
         "parts": {},
         "notes": (
             "Spatial face clustering from goBILDA STEP; "
-            "frame uses voxel LOD to heal CAD face islands."
+            "frame uses QEM edge-preserving LOD (voxel optional)."
         ),
         "frame_voxel_pitch_m": frame_pitch,
+        "use_cad_frame": True,
+        "use_cad_intake_launcher": False,
+        "use_cad_wheels": True,
     }
     for name, idx in face_map.items():
         if len(idx) < 20:
@@ -231,22 +237,25 @@ def export_parts(mesh, face_map: dict[str, np.ndarray], out_dir: Path,
         _weld(sub)
         before = len(sub.faces)
         lod_note = "raw"
+        # 默认 QEM 保边减面（清晰且便宜）；仅 --frame-pitch>0 才走 voxel 糊合
         if name == "frame" and frame_pitch and frame_pitch > 0:
             try:
                 sub = _voxel_lod(sub, frame_pitch, max_faces)
                 lod_note = f"voxel:{frame_pitch}"
             except Exception as exc:  # noqa: BLE001
                 _log(f"  frame voxel skip: {exc}")
-        elif len(sub.faces) > max_faces:
+        face_budget = int(max_faces if name != "frame" else min(max_faces, 20000))
+        if len(sub.faces) > face_budget:
             try:
                 sub = sub.simplify_quadric_decimation(
-                    face_count=int(max_faces), aggression=5)
-                _log(f"  {name} decimate {before}→{len(sub.faces)}")
+                    face_count=face_budget, aggression=5)
+                lod_note = f"qem:{face_budget}" if name == "frame" else lod_note
+                _log(f"  {name} QEM {before}→{len(sub.faces)}")
             except Exception as exc:  # noqa: BLE001
                 _log(f"  {name} decimate skip: {exc}")
-                if len(sub.faces) > max_faces * 3:
+                if len(sub.faces) > face_budget * 3:
                     rng = np.random.default_rng(0)
-                    pick = rng.choice(len(sub.faces), size=int(max_faces),
+                    pick = rng.choice(len(sub.faces), size=face_budget,
                                       replace=False)
                     sub = sub.submesh([pick], append=True, repair=False)
                     sub.remove_unreferenced_vertices()
@@ -284,8 +293,17 @@ def preview_png(manifest: dict, out_dir: Path) -> None:
     import mujoco
     from PIL import Image
 
+    want = set()
+    if manifest.get("use_cad_frame"):
+        want.add("frame")
+    if manifest.get("use_cad_intake_launcher"):
+        want.update(("intake", "launcher"))
+    if manifest.get("use_cad_wheels"):
+        want.update(WHEEL_TARGETS)
     meshes = []
     for name, info in manifest["parts"].items():
+        if want and name not in want:
+            continue
         p = out_dir / info["file"]
         if p.exists():
             meshes.append((name, info, p))
@@ -351,8 +369,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-faces", type=int, default=45000)
     ap.add_argument("--reuse-raw", type=Path, default=None)
     ap.add_argument("--no-cache", action="store_true")
-    ap.add_argument("--frame-pitch", type=float, default=0.005,
-                    help="frame voxel LOD pitch in meters; 0 disables")
+    ap.add_argument("--frame-pitch", type=float, default=0.0,
+                    help="frame voxel LOD pitch in meters; 0 = QEM only (default)")
     args = ap.parse_args(argv)
 
     raw = args.reuse_raw

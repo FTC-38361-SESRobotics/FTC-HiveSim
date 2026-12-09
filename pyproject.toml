@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "biobuzz-sim"
-version = "0.8.5"
+version = "0.8.6"
 description = "BIOBUZZ HIVE simulator (unofficial)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -23,6 +23,7 @@ dev = ["pytest>=7.0"]
 biobuzz-sim = "biobuzz_sim.gui.sandbox:run_gui"
 biobuzz-match = "biobuzz_sim.gui.match_view:run_match_gui"
 biobuzz-center = "biobuzz_sim.gui.control_center:run_center_gui"
+biobuzz-ops = "biobuzz_sim.ops.dashboard:run_ops_dashboard"
 
 [tool.setuptools]
 package-dir = { "" = "src" }

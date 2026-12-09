@@ -29,31 +29,32 @@ AUTO_SECONDS = 30.0
 WHEEL_R = 0.052                # 104 mm GripForce
 DRIVE_RPM = 312.0              # 5203 19.2:1
 WHEEL_SPEED = DRIVE_RPM * 2 * math.pi / 60.0 * WHEEL_R     # m/s
-HALF_TRACK = 0.415 * 0.5       # TRACK_W / 2
+HALF_TRACK = 0.415 * 0.5 + 0.005  # 轮心 y = ROBOT_W/2 + 0.005（与 robot_model 一致）
+HALF_WB = 0.258 * 0.5          # WHEELBASE / 2（robot_model）
 MAX_WZ = 3.2
 
 
-def wheels_to_vx_wz(motors: List[float]) -> Tuple[float, float]:
-    """四轮功率 → (vx, wz)。
+def wheels_to_body(motors: List[float]) -> Tuple[float, float, float]:
+    """四轮功率 → 机体系 (vx, vy, wz)。X 型麦轮正解（与 mj_match 逆解对偶）。
 
-    模拟器里轮子编号 (1,1)(1,-1)(-1,1)(-1,-1)，即
-    0/2 = +x 侧（右），1/3 = -x 侧（左）。真实差速底盘也是这样成对的。
-
-    差速运动学：
-        vx = (left + right) / 2 * 轮速
-        wz = (right - left) / 2 * 轮速 / 半轮距
-
-    **注意不要乘 abs(lin)**：那会让「左右各半、原地转」时的 wz 变成 0
-    （2026-12-04 实测踩到）。原地转必须能转。
+    轮序：0=LF 1=RF 2=LB 3=RB。功率 ∈ [-1,1] × WHEEL_SPEED → 线速度贡献。
     """
     if len(motors) < 4:
-        return 0.0, 0.0
-    right = 0.5 * (motors[0] + motors[2])
-    left = 0.5 * (motors[1] + motors[3])
-    lin = 0.5 * (left + right)
-    vx = max(-WHEEL_SPEED, min(WHEEL_SPEED, lin * WHEEL_SPEED))
-    wz = (right - left) * WHEEL_SPEED / (2.0 * HALF_TRACK)
+        return 0.0, 0.0, 0.0
+    lf, rf, lb, rb = (float(motors[i]) * WHEEL_SPEED for i in range(4))
+    vx = 0.25 * (lf + rf + lb + rb)
+    vy = 0.25 * (-lf + rf + lb - rb)
+    k = HALF_WB + HALF_TRACK
+    wz = 0.25 * (lf - rf + lb - rb) / max(k, 1e-3)
+    vx = max(-WHEEL_SPEED, min(WHEEL_SPEED, vx))
+    vy = max(-WHEEL_SPEED, min(WHEEL_SPEED, vy))
     wz = max(-MAX_WZ, min(MAX_WZ, wz))
+    return vx, vy, wz
+
+
+def wheels_to_vx_wz(motors: List[float]) -> Tuple[float, float]:
+    """兼容旧测试：四轮 → (vx, wz)。侧移见 wheels_to_body。"""
+    vx, _vy, wz = wheels_to_body(motors)
     return vx, wz
 
 
@@ -138,7 +139,7 @@ class JavaMatch:
         self.timed_out = False
         self._last_motors = []
         self._last_servos = []
-        self._cmd_by_car: Dict[str, Tuple[float, float]] = {}
+        self._cmd_by_car: Dict[str, Tuple[float, float, float]] = {}
         self._acked_seq = -1
         self._cmd_log = []
         self.java_stdout = ""
@@ -162,22 +163,22 @@ class JavaMatch:
                          (self.cfg.get("sensors") or {}).items())
         return motors, servos, sensors
 
-    def _drive_cmd_for(self, key: str) -> Tuple[float, float]:
+    def _drive_cmd_for(self, key: str) -> Tuple[float, float, float]:
         if key in self._cmd_by_car:
             return self._cmd_by_car[key]
         if not self._cmd_by_car and self.drive_cars == []:
-            return self._vx, self._wz
-        return 0.0, 0.0
+            return self._vx, self._vy, self._wz
+        return 0.0, 0.0, 0.0
 
     def _sync_drive_actions(self, m) -> None:
-        """把当前 Java (vx, wz) 写入本方执行器的 drive 动作，避免 inner(dt) 先 _stop()
+        """把当前 Java (vx, vy, wz) 写入本方执行器的 drive 动作，避免 inner(dt) 先 _stop()
         再二次调 _apply_mecanum（v0.8.0 惯性减速 3.6 > 加速 2.4 会把车速压死在 0.01 m/s）。"""
         from biobuzz_sim.match.actions import Action
         for key, ex in m.executors.items():
             if ex.alliance != self.alliance:
                 continue
-            vx, wz = self._drive_cmd_for(key)
-            ex.action = Action("drive", vx=vx, vy=0.0, wz=wz)
+            vx, vy, wz = self._drive_cmd_for(key)
+            ex.action = Action("drive", vx=vx, vy=vy, wz=wz)
 
     def _apply_aux(self, w) -> None:
         """舵机状态记录 + 发射电机门控出手（不再重复调 _apply_mecanum）。"""
@@ -219,7 +220,7 @@ class JavaMatch:
         """
         from biobuzz_sim.match.actions import Action
 
-        self._vx = self._wz = 0.0
+        self._vx = self._vy = self._wz = 0.0
         self._driving = False
         self._java_driving = False
         inner = w.controller
@@ -231,8 +232,10 @@ class JavaMatch:
                 if jm._driving:
                     keys = ("A", "B") if jm.alliance == "red" else ("C", "D")
                     return {
-                        k: Action("drive", vx=jm._drive_cmd_for(k)[0],
-                                  vy=0.0, wz=jm._drive_cmd_for(k)[1])
+                        k: Action("drive",
+                                  vx=jm._drive_cmd_for(k)[0],
+                                  vy=jm._drive_cmd_for(k)[1],
+                                  wz=jm._drive_cmd_for(k)[2])
                         for k in keys
                     }
                 if orig_pol is not None:
@@ -375,6 +378,7 @@ class JavaMatch:
         # MatchRunner 的 controller 上再包一层：AUTO 期间在 inner 之后直接写麦轮。
         inner = m.world.controller
         self._vx = 0.0
+        self._vy = 0.0
         self._wz = 0.0
         self._cmd_by_car = {}
         self._java_driving = True
@@ -408,7 +412,7 @@ class JavaMatch:
                     cmd = self._wait_cmd(bus, prev_seq, timeout=30.0)
                     if cmd is None:
                         self.java_done = True
-                        self._vx = self._wz = 0.0
+                        self._vx = self._vy = self._wz = 0.0
                         self._cmd_by_car = {}
                     else:
                         prev_seq = cmd["seq"]
@@ -433,7 +437,7 @@ class JavaMatch:
 
             # —— AUTO 结束：停 Java 覆盖，让 JVM 看见 active=0 后正常收尾 ——
             self._java_driving = False
-            self._vx = self._wz = 0.0
+            self._vx = self._vy = self._wz = 0.0
             self._cmd_by_car = {}
             for key, rob in w.robots.items():
                 if rob.alliance == self.alliance and key in m.executors:
@@ -563,37 +567,42 @@ class JavaMatch:
         双车独立控制时必须按 `m_A*` / `m_B*` 分车。
         """
         if cmd.get("finished"):
-            self._vx = self._wz = 0.0
+            self._vx = self._vy = self._wz = 0.0
             self._cmd_by_car = {}
             self._last_motors = [0.0] * len(cmd["motors"])
             return
         self._last_motors = list(cmd["motors"])
         self._last_servos = list(cmd.get("servos") or [])
-        by_car: Dict[str, Tuple[float, float]] = {}
+        by_car: Dict[str, Tuple[float, float, float]] = {}
         for car in self.drive_cars or cars_with_drive(self.motor_sim):
             wheels = drive_powers_for_car(self.motor_sim, self._last_motors, car)
-            by_car[car] = wheels_to_vx_wz(wheels)
+            by_car[car] = wheels_to_body(wheels)
         self._cmd_by_car = by_car
         if by_car:
             first = next(iter(by_car.values()))
-            self._vx, self._wz = first
+            self._vx, self._vy, self._wz = first
         else:
-            self._vx, self._wz = wheels_to_vx_wz(self._last_motors)
+            self._vx, self._vy, self._wz = wheels_to_body(self._last_motors)
             self._cmd_by_car = {}
 
     def _apply_mecanum(self, w) -> None:
-        """按车施加 (vx,wz) + 该车发射电机。"""
+        """按车：四轮功率直写 velocity 执行器（真轮地驱动）+ 发射门控。"""
+        dt = float(w.model.opt.timestep)
         for key, rob in w.robots.items():
             if rob.alliance != self.alliance:
                 continue
-            if key in self._cmd_by_car:
-                vx, wz = self._cmd_by_car[key]
+            wheels = drive_powers_for_car(
+                self.motor_sim, self._last_motors, key)
+            if any(abs(p) > 1e-6 for p in wheels):
+                w.apply_wheel_powers(rob, wheels, dt=dt)
+            elif key in self._cmd_by_car:
+                vx, vy, wz = self._cmd_by_car[key]
+                w._apply_mecanum(rob, vx, vy, wz, dt=dt)
             elif not self._cmd_by_car and self.drive_cars == []:
-                vx, wz = self._vx, self._wz
+                w._apply_mecanum(
+                    rob, self._vx, self._vy, self._wz, dt=dt)
             else:
-                vx = wz = 0.0
-            dt = float(w.model.opt.timestep)
-            w._apply_mecanum(rob, vx, 0.0, wz, dt=dt)
+                w._apply_mecanum(rob, 0.0, 0.0, 0.0, dt=dt)
             self._apply_servos(w, key)
             self._maybe_fire_from_motor(w, key, rob)
 

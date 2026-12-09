@@ -10,16 +10,20 @@ from typing import Set
 
 
 HELP_ROWS = (
-    ("W / S", "前进 / 后退"),
-    ("A / D", "左移 / 右移"),
-    ("Q / E", "左转 / 右转"),
-    ("SHIFT / J", "进球（仅车头口，不自动驾驶）"),
-    ("K / CTRL", "吐球"),
-    ("SPACE / X", "就地投篮"),
-    ("L / Y", "就地放花（够得到才放）"),
+    ("W / S", "前进 / 后退（主驾）"),
+    ("A / D", "左移 / 右移（主驾）"),
+    ("Q / E", "左转 / 右转（主驾）"),
+    ("I / K", "前进 / 后退（副驾·红B）"),
+    ("J / L", "左移 / 右移（副驾·红B）"),
+    ("U / O", "左转 / 右转（副驾·红B）"),
+    ("SHIFT / J", "进球（主驾；双车时建议用 SHIFT）"),
+    ("K / CTRL", "吐球（主驾）"),
+    ("SPACE / X", "就地投篮（主驾）"),
+    ("L / Y", "就地放花（主驾）"),
     ("B", "自动炮台（锁 HIVE + 飞轮）"),
     ("N / M", "炮台微调偏航"),
-    ("F", "跟随本车"),
+    ("G", "AIM MAP 站位/扇区"),
+    ("F", "跟随主驾"),
     ("C", "切换相机"),
     ("滚轮 / 0", "缩放 / 复位"),
     ("ESC / P", "暂停"),
@@ -82,27 +86,42 @@ class ManualBinder:
     def _edge(self, *codes: str) -> bool:
         return any(c in self.edges for c in codes)
 
-    def poll(self) -> ManualIntent:
-        fwd = (1.0 if self._down("w") else 0.0) + (-1.0 if self._down("s") else 0.0)
-        # 麦轮：A 左移(+vy)、D 右移(-vy)；Q/E 转向
-        strafe = (1.0 if self._down("a") else 0.0) + (-1.0 if self._down("d") else 0.0)
-        turn = (1.0 if self._down("q") else 0.0) + (-1.0 if self._down("e") else 0.0)
+    def poll(self, scheme: str = "primary") -> ManualIntent:
+        """scheme=primary → WASD/QE；secondary → IJKL/UO（红双车副驾）。"""
+        if scheme == "secondary":
+            fwd = ((1.0 if self._down("i") else 0.0)
+                   + (-1.0 if self._down("k") else 0.0))
+            strafe = ((1.0 if self._down("j") else 0.0)
+                      + (-1.0 if self._down("l") else 0.0))
+            turn = ((1.0 if self._down("u") else 0.0)
+                    + (-1.0 if self._down("o") else 0.0))
+        else:
+            fwd = ((1.0 if self._down("w") else 0.0)
+                   + (-1.0 if self._down("s") else 0.0))
+            # 麦轮：A 左移(+vy)、D 右移(-vy)；Q/E 转向
+            strafe = ((1.0 if self._down("a") else 0.0)
+                      + (-1.0 if self._down("d") else 0.0))
+            turn = ((1.0 if self._down("q") else 0.0)
+                    + (-1.0 if self._down("e") else 0.0))
         scale = 0.45 if self._down("alt_l", "alt") else 1.0
-        # 对角归一，避免 W+A 超速
         mag = math.hypot(fwd, strafe)
         if mag > 1.0:
             fwd /= mag
             strafe /= mag
+        # 动作键主要挂在主驾；副驾只开车
         intent = ManualIntent(
             vx=fwd * self.max_vx * scale,
             vy=strafe * self.max_vy * scale,
             wz=turn * self.max_wz * scale,
-            intake=self._down("shift_l", "shift", "j"),
-            outtake_edge=self._edge("k", "control_l", "control"),
-            shoot_edge=self._edge("space"),
-            force_edge=self._edge("x"),
-            flower_edge=self._edge("l", "y"),
-            lock_edge=self._edge("b"),
+            intake=(scheme == "primary"
+                    and self._down("shift_l", "shift", "j")),
+            outtake_edge=(scheme == "primary"
+                          and self._edge("k", "control_l", "control")),
+            shoot_edge=scheme == "primary" and self._edge("space"),
+            force_edge=scheme == "primary" and self._edge("x"),
+            flower_edge=(scheme == "primary"
+                         and self._edge("l", "y")),
+            lock_edge=scheme == "primary" and self._edge("b"),
             aim_nudge=((1.0 if self._down("n") else 0.0)
                        + (-1.0 if self._down("m") else 0.0)),
             drive_focus_edge=self._edge("f"),
@@ -116,7 +135,8 @@ class ManualBinder:
             help_edge=self._edge("grave", "backquote", "`", "h", "slash", "?"),
             precision=self._down("alt_l", "alt"),
         )
-        self.edges.clear()
+        if scheme == "primary":
+            self.edges.clear()
         return intent
 
 
@@ -138,10 +158,15 @@ def tk_key_to_code(event) -> str:
         return mapping[keysym]
     if keysym in ("w", "a", "s", "d", "q", "e", "j", "k", "x", "l", "y",
                   "b", "n", "m", "f", "c", "g", "z", "r", "t", "h", "p",
+                  "i", "u", "o", "semicolon", "apostrophe",
                   "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"):
         return keysym
     if char == "`":
         return "grave"
+    if char == ";":
+        return "semicolon"
+    if char == "'":
+        return "apostrophe"
     if char and char.isalpha():
         return char.lower()
     return keysym or char

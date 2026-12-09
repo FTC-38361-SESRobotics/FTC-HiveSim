@@ -20,7 +20,7 @@ def test_bumper_and_tag_geoms_present():
 
 
 def test_cad_wheel_order_and_no_voxel_blob():
-    """轮序 LF/RF/LB/RB；默认程序化滚子，不挂体素糊块。"""
+    """轮序 LF/RF/LB/RB；CAD 轮挂真铰；结构轨有碰撞；无体素糊块。"""
     from biobuzz_sim.physics.robot_model import _wheel_xy, TRACK_W, WHEELBASE
     lf, rf, lb, rb = (_wheel_xy(i) for i in range(4))
     assert lf[0] == rf[0] and lf[0] > 0
@@ -32,4 +32,20 @@ def test_cad_wheel_order_and_no_voxel_blob():
     assert "starterbot_body" not in rb_xml.xml
     assert starterbot_mesh_path() is None
     assert "wheel_C0_hub" in rb_xml.xml
-    assert "wheel_C0_cad" not in rb_xml.xml
+    assert "wheel_C0_cad" in rb_xml.xml
+    assert "wheel_C0_r0_g" in rb_xml.xml
+    assert "robot_C_motor0" in rb_xml.xml
+    assert "robot_C_rail_y" in rb_xml.xml
+    # 牵引面 = 接触滚子，不再用圆柱/球 _drive 冒充
+    assert "wheel_C0_drive" not in rb_xml.xml
+    assert f"{'wheel_C0_pad'}" in rb_xml.xml  # 底部单点球接触垫
+    assert 'type="sphere"' in rb_xml.xml and "wheel_C0_pad" in rb_xml.xml
+    assert 'contype="4"' in rb_xml.xml
+    # 电机不透明（非空气摆设）
+    assert "0.95 0.78 0.12 1" in rb_xml.xml
+    man = __import__(
+        "biobuzz_sim.physics.robot_model",
+        fromlist=["starterbot_parts_manifest"],
+    ).starterbot_parts_manifest()
+    assert man and man.get("use_cad_wheels")
+    assert man.get("frame_voxel_pitch_m") in (None, 0, 0.0)

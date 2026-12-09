@@ -167,8 +167,13 @@ def render_rgb(renderer, data, state: OrbitCam, world=None,
     """
     c = cam_obj if cam_obj is not None else mujoco.MjvCamera()
     apply_to_mjv(c, state, world)
-    renderer.update_scene(data, camera=c)
+    # 默认 MjvOption.geomgroup 只开 0/1/2；结构若误标 ≥3 会「消失」。全开兜底。
+    vopt = mujoco.MjvOption()
+    for gi in range(6):
+        vopt.geomgroup[gi] = 1
+    renderer.update_scene(data, camera=c, scene_option=vopt)
     try:
+        # CAD/体素壳常有翻转法线；关面剔除以免车架/轮「破洞」
         renderer.scene.flags[mujoco.mjtRndFlag.mjRND_CULL_FACE] = 0
     except Exception:  # noqa: BLE001
         pass

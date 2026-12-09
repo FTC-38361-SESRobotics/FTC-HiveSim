@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.8.6 — 2026-12-09
+
+### 运维大屏 + 底盘稳定 + 视觉修复
+
+- **Ops 大屏**：python run_ops.py / iobuzz-ops（Tk·真 MuJoCo 实时观赛，见 docs/OPS_DASHBOARD.md）
+- **结构可见**：车架/裙/电机改 geom group=0；渲染强制打开全部 geomgroup（修复「只剩电器件」）
+- **GripForce 麦轮 CAD**：独立 STEP→QEM 挂铰链；车架保持程序化（总装 STEP 开壳不可用）
+- **底盘不抖不穿地**：接触垫固连车架（不跟轮转）；近直立钉 z=REST；球不碰车架；平面 wrench 驱动
+- 验收入口 / AIM MAP / 座位相关文档与用例一并纳入
+
+### 验证
+- 	est_manual_drive / 	est_robot_visual_identity / Java drive 回归绿
+- 空载 AI 场：机体高度钉在休息高度（无竖直抖动）
+
 ## v0.8.5 — 2026-12-07
 
 ### Java AUTO TIP 恢复（LEAVE + TIP ≈ 26）

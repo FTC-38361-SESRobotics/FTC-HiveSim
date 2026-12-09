@@ -8,30 +8,32 @@ dist/
 .venv/
 venv/
 
-# æµ‹è¯• / å·¥å…·
+# Tests / tools
 .pytest_cache/
 .coverage
 htmlcov/
 .ruff_cache/
 .mypy_cache/
 
-# ç¼–è¾‘å™¨ / ç³»ç»Ÿ
+# Editors / OS
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
 
-# è¿è¡Œäº§ç‰©
+# Runtime artifacts
 logs/
+artifacts/
 *.png
 !docs/images/*.png
 MUJOCO_LOG.TXT
 _rnd.png
+_dbg_robot.xml
 classes/
 smoke_log.txt
 *.spec
 
-# goBILDA CAD Ô´ / ÖĞ¼ä²úÎï£¨Ìå»ı´ó£»¹«¿ª²ÖÖ»Áô decimated meshes/parts£©
+# goBILDA CAD sources / intermediates (public repo keeps decimated meshes/parts only)
 src/biobuzz_sim/assets/robots/gobilda_starterbot_mecanum/cad_src/
 src/biobuzz_sim/assets/robots/gobilda_starterbot_mecanum/*.zip
 src/biobuzz_sim/assets/robots/gobilda_starterbot_mecanum/meshes/_raw*

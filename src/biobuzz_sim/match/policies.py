@@ -250,7 +250,7 @@ class ScriptedPolicy:
 
 
 class ManualPolicy:
-    """玩家只开一台车（默认 A）；同联盟队友由 AI 策略继续驱动。"""
+    """玩家接管的车（单车或红 A+B）；未列入的队友仍由联盟 AI 驱动。"""
 
     # 典型 FTC 麦轮负载顶速约 1.5–2.0 m/s；手动给满行程
     MAX_VX = 1.65
@@ -258,11 +258,11 @@ class ManualPolicy:
     MAX_WZ = 2.0
 
     def __init__(self, keys, drive_key: Optional[str] = None):
-        # keys 仅含玩家车；不要把队友塞进来（否则会 idle 掉）
+        # keys 仅含玩家车；不要把 AI 队友塞进来（否则会 idle 掉）
         self.keys = tuple(keys)
         self.drive_key = drive_key or (self.keys[0] if self.keys else "A")
         if self.drive_key not in self.keys:
-            self.keys = (self.drive_key,)
+            self.keys = tuple(dict.fromkeys((self.drive_key,) + self.keys))
         self.intents: Dict[str, Action] = {k: Action() for k in self.keys}
         self._axes: Dict[str, tuple[float, float, float]] = {
             k: (0.0, 0.0, 0.0) for k in self.keys

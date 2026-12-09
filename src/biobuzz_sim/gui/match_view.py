@@ -23,6 +23,10 @@ try:
     from biobuzz_sim.auto import AutoInterpreter, AutoLoadError, load_auto
     from biobuzz_sim.gui import gamepad as gp
     from biobuzz_sim.gui.driver_panel import ControlsHelp, DriverPanel
+    from biobuzz_sim.gui.aim_map import make_overlay
+    from biobuzz_sim.gui.human_seats import (
+        SEAT_MODES, SEAT_ORDER, alliance_of_key, resolve_seat,
+    )
     from biobuzz_sim.gui.manual_binds import ManualBinder, tk_key_to_code
     from biobuzz_sim.match import MatchRunner
     from biobuzz_sim.match.eval import build_policies
@@ -34,6 +38,10 @@ except ImportError:                      # 直接跑脚本时把 src/ 加进 sys
     from biobuzz_sim.auto import AutoInterpreter, AutoLoadError, load_auto
     from biobuzz_sim.gui import gamepad as gp
     from biobuzz_sim.gui.driver_panel import ControlsHelp, DriverPanel
+    from biobuzz_sim.gui.aim_map import make_overlay
+    from biobuzz_sim.gui.human_seats import (
+        SEAT_MODES, SEAT_ORDER, alliance_of_key, resolve_seat,
+    )
     from biobuzz_sim.gui.manual_binds import ManualBinder, tk_key_to_code
     from biobuzz_sim.match import MatchRunner
     from biobuzz_sim.match.eval import build_policies
@@ -359,6 +367,9 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
         manual_var.set(False)
         manual["on"] = False
         view.runner.manual = None
+        for ex in view.runner.executors.values():
+            ex.human_locked = False
+            ex.manual_intake = None
         driver_hud.set_visible(False)
         binder.blur()
         drive_state["made"] = 0
@@ -423,51 +434,82 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
         b.pack(side="left", padx=1)
         cam_btns[mode] = b
 
-    # ---- 玩家接管（预留）：只接管红队 A 车
+    # ---- 玩家接管：红A / 蓝C / 红A+B
     manual = {"on": False}
     manual_var = tk.BooleanVar(value=False)
+    seat_var = tk.StringVar(value="red_a")
+    seat_labels = {k: SEAT_MODES[k][2] for k in SEAT_ORDER}
 
     driver_hud = DriverPanel(canvas)
     driver_hud.set_visible(False)
     controls_help = ControlsHelp(canvas)
     binder = ManualBinder()
-    drive_state = {"lock": False, "cam_i": 0, "made": 0, "ui": True}
+    drive_state = {"lock": False, "cam_i": 0, "made": 0, "ui": True,
+                   "aim_map": False, "keys": ("A",), "drive": "A"}
+
+    def _clear_human_locks():
+        for ex in view.runner.executors.values():
+            ex.human_locked = False
+            ex.manual_intake = None
+
+    def _apply_seat(on: bool):
+        keys, drive, label = resolve_seat(seat_var.get())
+        drive_state["keys"] = keys
+        drive_state["drive"] = drive
+        _clear_human_locks()
+        if not on:
+            view.runner.manual = None
+            for al in ("red", "blue"):
+                view.runner.policies[al] = ScriptedPolicy(al, view.runner.rng)
+            manual["on"] = False
+            driver_hud.set_visible(False)
+            binder.blur()
+            return
+        view.runner.manual = ManualPolicy(keys, drive_key=drive)
+        # 被接管联盟仍挂 ScriptedPolicy，供未接管队友用
+        als = {alliance_of_key(k) for k in keys}
+        for al in ("red", "blue"):
+            if al in als and not isinstance(view.runner.policies.get(al),
+                                           ScriptedPolicy):
+                view.runner.policies[al] = ScriptedPolicy(al, view.runner.rng)
+            elif al not in als:
+                view.runner.policies[al] = ScriptedPolicy(al, view.runner.rng)
+        for k in keys:
+            ex = view.runner.executors.get(k)
+            if ex is not None:
+                ex.human_locked = True
+                ex.manual_intake = False
+        manual["on"] = True
+        live = view.runner.clock.phase == "TELEOP"
+        driver_hud.set_visible(drive_state["ui"] and live)
+        driver_hud.title.set(f"HiveSim · {label}")
+        binder.blur()
 
     def toggle_manual():
         if view.auto_program is not None:
             manual_var.set(False)
             return
-        if manual_var.get():
-            # 只接管 A；红方策略仍是 AI，B 继续跑
-            view.runner.manual = ManualPolicy(("A",))
-            if not isinstance(view.runner.policies.get("red"), ScriptedPolicy):
-                view.runner.policies["red"] = ScriptedPolicy(
-                    "red", view.runner.rng)
-            ex = view.runner.executors.get("A")
-            if ex is not None:
-                ex.human_locked = True
-                ex.manual_intake = False
-            manual["on"] = True
-            live = view.runner.clock.phase == "TELEOP"
-            driver_hud.set_visible(drive_state["ui"] and live)
-            binder.blur()
-        else:
-            view.runner.manual = None
-            view.runner.policies["red"] = ScriptedPolicy("red", view.runner.rng)
-            ex = view.runner.executors.get("A")
-            if ex is not None:
-                ex.human_locked = False
-                ex.manual_intake = None
-            manual["on"] = False
-            driver_hud.set_visible(False)
-            binder.blur()
+        _apply_seat(bool(manual_var.get()))
 
-    chk_manual = tk.Checkbutton(row, text="人机对战(红A)", variable=manual_var,
+    def on_seat_change(*_a):
+        if manual_var.get() and view.auto_program is None:
+            _apply_seat(True)
+
+    chk_manual = tk.Checkbutton(row, text="人机", variable=manual_var,
                                 command=toggle_manual, bg=GUI_BG, fg="#9fe3b0",
                                 selectcolor="#222a33", activebackground=GUI_BG,
                                 font=("Microsoft YaHei UI", 10))
     chk_manual.pack(side="left", padx=(12, 0))
-    manual_hint = tk.StringVar(value="仅 TELEOP 可开  ·  ` 键位")
+    seat_menu = tk.OptionMenu(row, seat_var, *SEAT_ORDER)
+    seat_menu.config(bg=BTN_BG, fg="#ffffff", highlightthickness=0,
+                     font=("Microsoft YaHei UI", 9))
+    seat_menu.pack(side="left", padx=(4, 0))
+    # 显示中文标签
+    def _sync_seat_label(*_a):
+        lab = seat_labels.get(seat_var.get(), seat_var.get())
+        manual_hint.set(f"{lab}  ·  TELEOP  ·  `键位  ·  G地图")
+    seat_var.trace_add("write", lambda *_: (on_seat_change(), _sync_seat_label()))
+    manual_hint = tk.StringVar(value="红A  ·  TELEOP  ·  `键位  ·  G地图")
     tk.Label(row, textvariable=manual_hint, bg=GUI_BG, fg="#6d7883",
              font=("Consolas", 9)).pack(side="left", padx=(6, 0))
 
@@ -618,24 +660,27 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
     # ---- 键盘 / 手柄：MANUAL V1（turtle-sim）
     def _driver_snapshot():
         w = view.runner.world
-        r = w.robots['A']
+        key = drive_state.get("drive", "A")
+        r = w.robots[key]
+        al = alliance_of_key(key)
         kinds = []
         for bid in r.carried:
             kinds.append(w.elements[bid]['kind'])
         load = 0.0
-        up = w.up_cell_index('red')
+        up = w.up_cell_index(al)
         for b, rec in w.elements.items():
             if rec.get('carried') or rec.get('disabled'):
                 continue
-            if w._inside_cell('red', b, up, strict=True):
+            if w._inside_cell(al, b, up, strict=True):
                 load += float(rec.get('mass', 0.0))
         tip_pct = 100.0 * load / max(1e-6, w.tip_mass_kg)
-        ex = view.runner.executors['A']
+        ex = view.runner.executors[key]
         err = math.degrees(ex._aim_error())
         adr = w._qvel_adr(r.body)
         spd = float(np.linalg.norm(w.data.qvel[adr:adr+2]))
+        lab = SEAT_MODES.get(seat_var.get(), SEAT_MODES["red_a"])[2]
         return {
-            "name": "HiveSim · 红 A",
+            "name": f"HiveSim · {lab}",
             "meta": "人机对战  ·  麦轮",
             "carried_kinds": kinds,
             "zone": ("自动炮台 · 锁 HIVE" if drive_state["lock"]
@@ -650,7 +695,7 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
                 float(ex.compute_turret()["rpm"]) if kinds else
                 driver_hud.fly_rpm * 0.9),
             "turret_ok": (float(ex.turret.get("ok", 0.0)) if kinds else 0.0),
-            "hive": f"红 HIVE · 上格 {up}",
+            "hive": f"{'红' if al=='red' else '蓝'} HIVE · 上格 {up}",
             "tip_pct": tip_pct,
             "shots": ex.shots,
             "made": drive_state["made"],
@@ -668,25 +713,27 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
             return
         if view.runner.clock.phase != "TELEOP":
             # AUTO / 换场：清摇杆，不抢 AI
-            m.set_axes(0.0, 0.0, 0.0)
-            ex = view.runner.executors.get("A")
-            if ex is not None:
-                ex.manual_intake = False
+            for hk in drive_state.get("keys", ("A",)):
+                m.set_axes(0.0, 0.0, 0.0, key=hk)
+                ex0 = view.runner.executors.get(hk)
+                if ex0 is not None:
+                    ex0.manual_intake = False
             binder.blur()
             return
-        intent = binder.poll()
+        keys = drive_state.get("keys", ("A",))
+        drive = drive_state.get("drive", keys[0])
+        intent = binder.poll("primary")
         vx, vy, wz = intent.vx, intent.vy, intent.wz
         pad = gp.read_axes(0)
         if pad is not None:
             lx, ly, rx = pad
-            # 左摇杆：ly 前进、lx 左移；右摇杆 X 转向
             vx = float(np.clip(vx / ManualPolicy.MAX_VX + ly, -1.0, 1.0)
                        * ManualPolicy.MAX_VX)
             vy = float(np.clip(vy / ManualPolicy.MAX_VY - lx, -1.0, 1.0)
                        * ManualPolicy.MAX_VY)
             wz = float(np.clip(wz / ManualPolicy.MAX_WZ - rx, -1.0, 1.0)
                        * ManualPolicy.MAX_WZ)
-        ex = view.runner.executors["A"]
+        ex = view.runner.executors[drive]
         # 自动炮台：解弹道 + 飞轮 EST；锁定时持续对准格口
         sol = ex.compute_turret() if ex.robot.carried else None
         if drive_state["lock"] and ex.robot.carried:
@@ -707,10 +754,17 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
         elif sol is not None:
             # 未锁定也预热飞轮到当前解
             driver_hud.fly_target = float(sol["rpm"]) * 0.85
-        m.set_axes(vx=vx, vy=vy, wz=wz)
+        m.set_axes(vx=vx, vy=vy, wz=wz, key=drive)
         ex.human_locked = True
-        # J/SHIFT：只开吸球闸，不发 collect 自动驾驶
         ex.manual_intake = bool(intent.intake)
+        # 红双车：副驾 IJKL/UO
+        if len(keys) >= 2:
+            sec = binder.poll("secondary")
+            m.set_axes(vx=sec.vx, vy=sec.vy, wz=sec.wz, key=keys[1])
+            ex2 = view.runner.executors.get(keys[1])
+            if ex2 is not None:
+                ex2.human_locked = True
+
         obs = view.runner.obs or view.runner.observe()
         if not view.paused:
             if intent.shoot_edge or intent.force_edge:
@@ -726,7 +780,7 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
                 ex.outtake_one()
             elif intent.flower_edge and obs.flowers:
                 # 找最近的花，够得到才放，不开过去
-                p = view.runner.world.data.xpos[view.runner.world.robots["A"].body]
+                p = view.runner.world.data.xpos[view.runner.world.robots[drive].body]
                 fl = min(obs.flowers,
                          key=lambda f: (f.x - p[0]) ** 2 + (f.y - p[1]) ** 2)
                 if (fl.x - p[0]) ** 2 + (fl.y - p[1]) ** 2 < 0.55 ** 2:
@@ -746,8 +800,10 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
             restart()
         if intent.help_edge:
             controls_help.toggle()
+        if intent.map_edge:
+            drive_state["aim_map"] = not drive_state["aim_map"]
         if intent.drive_focus_edge:
-            cam('follow_A')
+            cam(f'follow_{drive}')
 
     def _on_key_press(e):
         code = tk_key_to_code(e)
@@ -874,9 +930,10 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
             if phase == "TELEOP":
                 manual_hint.set("TELEOP 操控中  ·  ` 键位")
                 # AUTO/换场会清 human_locked；进 TELEOP 重新锁回人手
-                ex_a = view.runner.executors.get("A")
-                if ex_a is not None:
-                    ex_a.human_locked = True
+                for hk in drive_state.get("keys", ("A",)):
+                    ex_h = view.runner.executors.get(hk)
+                    if ex_h is not None:
+                        ex_h.human_locked = True
             elif phase == "AUTO":
                 manual_hint.set("AUTO 中 AI 开车  ·  等 TELEOP")
             else:
@@ -902,10 +959,16 @@ def run_match_gui(seed: int = 7, auto_path: str | None = None,
             if not (manual["on"] and view.runner.manual is not None
                     and view.runner.clock.phase == "TELEOP"):
                 return None
-            ex = view.runner.executors.get("A")
-            if ex is None or not ex.robot.carried:
-                return None
-            return ex.predict_shot_arc()
+            drive = drive_state.get("drive", "A")
+            keys = drive_state.get("keys", (drive,))
+            ex = view.runner.executors.get(drive)
+            arc = None
+            if ex is not None and ex.robot.carried:
+                arc = ex.predict_shot_arc()
+            if drive_state.get("aim_map"):
+                al = alliance_of_key(drive)
+                return make_overlay(view.runner.world, al, keys, arc)
+            return arc
 
         if dragging:
             # 拖窗：降采样重绘，用缓存帧 letterbox

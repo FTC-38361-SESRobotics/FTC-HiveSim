@@ -1,0 +1,42 @@
+# 红队 A 车 + goBILDA Pinpoint（闭环 AUTO 示例用）
+name: "TeamCode 主控配置（红 A · Pinpoint）"
+
+motors:
+  leftFront:
+    sim: m_A0
+    kind: drive
+    inverted: false
+  rightFront:
+    sim: m_A1
+    kind: drive
+    inverted: false
+  leftBack:
+    sim: m_A2
+    kind: drive
+    inverted: false
+  rightBack:
+    sim: m_A3
+    kind: drive
+    inverted: false
+  intake:
+    sim: m_A_intake
+    kind: intake
+  shooter:
+    sim: m_A_launch0
+    kind: launch
+
+servos:
+  hood:
+    sim: servo_A_hood
+    range_deg: [0, 180]
+
+sensors:
+  distanceFront:
+    sim: sensor_A_front
+    kind: distance
+  imu:
+    sim: imu_A
+    kind: imu
+  pinpoint:
+    sim: sensor_A_pinpoint
+    kind: pinpoint

@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from biobuzz_sim.javaauto.bus import (CMD_HEADER, MAGIC, STATE_HEADER,
                                       SharedBus)
 from biobuzz_sim.javaauto.runner import (HALF_TRACK, MAX_WZ, WHEEL_SPEED,
-                                         wheels_to_vx_wz)
+                                         wheels_to_body, wheels_to_vx_wz)
 
 
 # ---------------------------------------------------------------- 运动学
@@ -30,6 +30,11 @@ def test_all_reverse():
     vx, wz = wheels_to_vx_wz([-1.0, -1.0, -1.0, -1.0])
     assert vx == pytest.approx(-WHEEL_SPEED, rel=1e-6)
     assert wz == pytest.approx(0.0, abs=1e-9)
+
+
+def test_strafe_left_positive_vy():
+    _, vy, _ = wheels_to_body([-1.0, 1.0, 1.0, -1.0])
+    assert vy > 0.0
 
 
 def test_spin_in_place_left():
@@ -193,3 +198,29 @@ def test_end_to_end_robot_moves():
     assert data["ticks"] > 50
     # 车必须真的动了
     assert data["moved_m"] > 0.05, f"车没动：{data}"
+
+
+@pytest.mark.slow
+def test_autoshoot_pinpoint_compiles_and_runs():
+    """闭环 Pinpoint 例程：与 AutoShoot 一样能编过并跑完（不强制 ≥26 分）。"""
+    import json
+    import subprocess
+
+    from biobuzz_sim.javaauto.env import find_jdk
+
+    if find_jdk() is None:
+        pytest.skip("没有 JDK")
+    root = Path(__file__).resolve().parents[1]
+    r = subprocess.run(
+        [sys.executable, str(root / "run_java_auto.py"),
+         str(root / "examples" / "java" / "AutoShootPinpoint.java"),
+         "--config", str(root / "examples" / "java" /
+                         "robot_config_A_pinpoint.yaml"),
+         "--seed", "0"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=900)
+    assert r.returncode == 0, r.stdout + r.stderr
+    start = r.stdout.index("{")
+    data = json.loads(r.stdout[start:])
+    assert data["ok"] is True
+    assert data["returncode"] == 0

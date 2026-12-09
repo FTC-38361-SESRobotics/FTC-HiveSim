@@ -1,4 +1,16 @@
 Source: goBILDA FTC StarterBot with Mecanum Wheels (BIOBUZZ 2026-2027)
-CAD ZIP: https://www.gobilda.com/content/step_files/3200-2627-0004.zip
-Product page: https://www.gobilda.com/ftc-starterbot-with-mecanum-wheels-resource-guide-2026-2027/
-License: goBILDA / Base 10 Assets CAD for FTC team use; redistribute only under their terms. This repo ships a decimated visual OBJ derived for simulation.
+
+Assembly CAD ZIP:
+  https://www.gobilda.com/content/step_files/3200-2627-0004.zip
+  Product: https://www.gobilda.com/ftc-starterbot-with-mecanum-wheels-resource-guide-2026-2027/
+
+Wheel CAD ZIP (GripForce Ø104mm set, left+right slant STEP):
+  https://www.gobilda.com/content/step_files/3625-0202-0104.zip
+  Product: https://www.gobilda.com/gripforce-mecanum-wheel-set-o104mm-40a-durometer-rollers/
+
+Related (optional reference, same season):
+  6WD StarterBot: https://www.gobilda.com/content/step_files/3200-2627-0003.zip
+  Strafer chassis: https://www.gobilda.com/content/step_files/3209-0001-0007.zip
+
+License: goBILDA / Base 10 Assets CAD for FTC team use; redistribute only under their terms.
+This repo ships decimated visual OBJs derived for simulation (not full STEP).
