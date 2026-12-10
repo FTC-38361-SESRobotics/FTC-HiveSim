@@ -4,7 +4,7 @@ FTC 2025-26 赛季 «BIOBUZZ» 的 HIVE 仿真程序（非官方）。
 
 **作者**：FTC 38361 SESRobotics
 
-仓库：[FTC-HiveSim](https://github.com/FTC-38361-SESRobotics/FTC-HiveSim)
+仓库：[FTC-BIOBUZZ-SIM-38361](https://github.com/FTC-38361-SESRobotics/FTC-BIOBUZZ-SIM-38361)
 
 > Java AUTO / 双车 / 整场接力：控制中心 `python run_center.py`，或看 [`docs/JAVA_AUTO.md`](docs/JAVA_AUTO.md)。  
 > 真车 OpMode（TeamCode / SDK 12）直接进模拟器：见 [`docs/JAVA_SHIM_SDK12.md`](docs/JAVA_SHIM_SDK12.md)。  
