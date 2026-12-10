@@ -9,7 +9,6 @@ import com.qualcomm.robotcore.util.ElapsedTime;
  * 与 {@link AutoShoot} 同路径，端口名对齐 goBILDA 官方 StarterBot TeleOp。
  *
  * 配套：{@code examples/java/robot_config_starterbot_A.yaml}
- * （左侧 inverted:true 承担官方 setDirection(REVERSE) 的功率镜像）
  */
 @Autonomous(name = "AutoShootStarterBot")
 public class AutoShootStarterBot extends LinearOpMode {
@@ -34,7 +33,7 @@ public class AutoShootStarterBot extends LinearOpMode {
         sleep(150);
 
         drive(lf, rf, lb, rb, 0.55);
-        sleep(2100);
+        sleep(2800);
         stopDrive(lf, rf, lb, rb);
         sleep(150);
 
@@ -44,12 +43,12 @@ public class AutoShootStarterBot extends LinearOpMode {
         sleep(150);
 
         drive(lf, rf, lb, rb, 0.50);
-        sleep(900);
+        sleep(400);
         stopDrive(lf, rf, lb, rb);
         sleep(150);
 
         spin(lf, rf, lb, rb, -1.0);
-        sleep(420);
+        sleep(700);
         stopDrive(lf, rf, lb, rb);
         sleep(250);
 

@@ -49,10 +49,10 @@ MOTOR_LAUNCH_STALL = 0.53      # N·m
 MOTOR_LAUNCH_MASS = 0.420
 
 WHEEL_R = 0.052                # 104 mm GripForce mecanum
-WHEEL_MASS = 0.207
+WHEEL_MASS = 0.180             # 轮毂侧份额（整备预算见 robot_mass）
 WHEEL_ROLLERS = 12
 ROLLER_R = 0.010
-ROLLER_MASS = 0.008
+ROLLER_MASS = 0.006
 # CAD：轮心距 415 mm，轴距 258 mm，轴组相对车架中心后移 24 mm
 TRACK_W = 0.415
 WHEELBASE = 0.258
@@ -113,17 +113,11 @@ def build_robot(key: str, name: str, x: float, y: float, yaw_deg: float = 0.0,
     wheels: List[str] = []
     act_wheels: List[str] = []
 
-    # ---------------- 质量预算（公开规格 + 竞技车典型值） ----------------
-    # 参考：FTC 上限 42 lb≈19 kg；Logic Legion Neptune 9 kg；Onyx 优化器默认 29 lb≈13 kg
-    frame_mass = sum(_rail_mass(L) for L in (ROBOT_L, ROBOT_L, ROBOT_W, ROBOT_W)) * 1.0
-    frame_mass += 0.6 * 2                    # 两层横梁/角件
-    electronics = 0.20 + 0.42 + 0.18 + 0.25  # hub + 电池 + 手机 + 走线
-    motors = 4 * MOTOR_DRIVE_MASS + 2 * MOTOR_LAUNCH_MASS + MOTOR_DRIVE_MASS
-    structure = 0.9                           # 发射器支架/料仓/护板
-    wheels_m = 4 * WHEEL_MASS
-    # 补齐到竞技整车 ~12.5 kg（含配重/护板/线材）
-    body_mass = frame_mass + electronics + motors + structure + wheels_m
-    body_mass = max(12.5, round(body_mass, 2))
+    # ---------------- 质量预算：DECODE 麦轮 StarterBot 公开 Assembled + 电池 ----------------
+    from biobuzz_sim.physics.robot_mass import STARTERBOT_READY_KG, named_mass_split
+    ms = named_mass_split()
+    body_mass = float(ms.chassis_kg)
+    # 轮/滚子质量在子 body；此处车架主体对齐 ready − moving
 
     qz = (math.cos(math.radians(yaw_deg) / 2), 0.0, 0.0,
           math.sin(math.radians(yaw_deg) / 2))
@@ -132,11 +126,8 @@ def build_robot(key: str, name: str, x: float, y: float, yaw_deg: float = 0.0,
     out.append(f'    <body name="{name}" pos="{f(x)} {f(y)} {f(spawn_z)}" '
                f'quat="{f(qz[0])} {f(qz[1])} {f(qz[2])} {f(qz[3])}">')
     out.append('      <freejoint/>')
-    # 匀质板 I=m(L²+W²)/12 会偏小（质量在轮边）→ ×1.45 近似
-    ix, iy, iz = _box_inertia(body_mass, ROBOT_L, ROBOT_W, CHASSIS_H + 0.20)
-    ix, iy, iz = ix * 1.35, iy * 1.35, iz * 1.45
-    out.append(f'      <inertial pos="0 0 {f(-0.02)}" mass="{f(body_mass)}" '
-               f'diaginertia="{f(ix)} {f(iy)} {f(iz)}"/>')
+    out.append(f'      <inertial pos="0 0 {f(ms.com_z_m - z0)}" mass="{f(body_mass)}" '
+               f'diaginertia="{f(ms.ix)} {f(ms.iy)} {f(ms.iz)}"/>')
 
     # ---------------- 铝型材框架（4 长 + 4 短，双层） ----------------
     for dx, dy in ((0, 1), (0, -1)):
@@ -283,7 +274,7 @@ def build_robot(key: str, name: str, x: float, y: float, yaw_deg: float = 0.0,
     out.append("    </body>")
     return RobotBuild(xml="\n".join(out), body=name,
                       wheel_joints=wheels, wheel_actuators=act_wheels,
-                      mass=body_mass)
+                      mass=float(STARTERBOT_READY_KG))
 
 
 def actuator_xml(key: str, fmt=lambda v: f"{v:.6g}", simple: bool = False) -> str:
@@ -296,10 +287,10 @@ def actuator_xml(key: str, fmt=lambda v: f"{v:.6g}", simple: bool = False) -> st
     launch_vel = MOTOR_LAUNCH_RPM * 2 * math.pi / 60.0
     out = []
     for wi in range(4):
-        # 堵转按规格；瞬时峰值放宽到 2.5× 以便克服多滚子接触
-        peak = MOTOR_DRIVE_STALL * 2.5
+        # 堵转按规格；峰值 ≤1.15×，多滚子接触时避免把车顶飞
+        peak = MOTOR_DRIVE_STALL * 1.15
         out.append(f'    <velocity name="m_{key}{wi}" joint="wheel_{key}{wi}_j" '
-                   f'kv="28" ctrlrange="{-drive_vel:.1f} {drive_vel:.1f}" '
+                   f'kv="22" ctrlrange="{-drive_vel:.1f} {drive_vel:.1f}" '
                    f'forcerange="{-peak:.3f} {peak:.3f}"/>')
     # CR 舵机不进执行器（CORE：舵机不进物理）；Java 侧只记功率。
     out.append(f'    <velocity name="m_{key}_intake" joint="intake_{key}0" kv="4" '
@@ -457,22 +448,16 @@ def build_simple_robot(key: str, name: str, x: float, y: float,
     col_a = "0.25" if use_cad_frame else "1"
     motor_a = "1"
 
-    rail_m = _rail_mass(ROBOT_L)
-    cross_m = _rail_mass(ROBOT_W)
-    motor_m = MOTOR_DRIVE_MASS
-    hub_m = 0.35
-    batt_m = 0.55
-    tower_m = 0.40
-    structure_mass = (
-        2.0 * rail_m + 2.0 * cross_m + 4.0 * motor_m
-        + hub_m + batt_m + tower_m + 0.8)
-    body_mass = structure_mass + 4.0 * WHEEL_MASS + FLYWHEEL_MASS + 0.5
+    from biobuzz_sim.physics.robot_mass import STARTERBOT_READY_KG, named_mass_split
+    ms = named_mass_split()
+    body_mass = float(ms.chassis_kg)
+    # 结构 geom 质量归零：整车惯量由 body inertial + 轮/飞轮子树承担，避免叠算
+    rail_m = cross_m = motor_m = hub_m = batt_m = tower_m = 0.0
 
     out = [f'    <body name="{name}" pos="{f(x)} {f(y)} {f(spawn_z)}">',
            '      <freejoint/>',
-           f'      <inertial pos="0 0 0.04" mass="{f(body_mass)}" '
-           f'diaginertia="{f(body_mass*0.045)} {f(body_mass*0.045)} '
-           f'{f(body_mass*0.07)}"/>']
+           f'      <inertial pos="0 0 {f(ms.com_z_m)}" mass="{f(body_mass)}" '
+           f'diaginertia="{f(ms.ix)} {f(ms.iy)} {f(ms.iz)}"/>']
 
     # ---- 结构轨（碰撞 + 质量；锐利轮廓；底边抬高，避免沉车时铲地）----
     for sy in (+1.0, -1.0):
@@ -632,4 +617,4 @@ def build_simple_robot(key: str, name: str, x: float, y: float,
         act.append(f'{wn}_j')
     out.append('    </body>')
     return RobotBuild(xml="\n".join(out), body=name, wheel_joints=wheels,
-                      wheel_actuators=act, mass=body_mass)
+                      wheel_actuators=act, mass=float(STARTERBOT_READY_KG))

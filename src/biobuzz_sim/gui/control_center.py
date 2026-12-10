@@ -94,10 +94,10 @@ def rel_or_abs(root: Path, path: str) -> Optional[str]:
 
 
 def java_example_paths(root: Path) -> Tuple[Optional[Path], Optional[Path]]:
-    """默认示例：优先双车 DualShoot + robot_config_AB.yaml。"""
+    """默认示例：官方结构双车 DualStarterbotAuto + starterbot_AB 配置。"""
     d = root / "examples" / "java"
-    java = d / "DualShoot.java"
-    cfg = d / "robot_config_AB.yaml"
+    java = d / "DualStarterbotAuto.java"
+    cfg = d / "robot_config_starterbot_AB.yaml"
     if not java.is_file():
         java = d / "AutoShoot.java"
     if not cfg.is_file():

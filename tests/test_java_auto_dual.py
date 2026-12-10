@@ -50,12 +50,21 @@ def test_launch_power_per_car():
     assert launch_power_for_car(sims, [0.9, 0.1], "C") == 0.0
 
 
+def test_intake_power_per_car():
+    from biobuzz_sim.javaauto.runner import intake_power_for_car
+    sims = ["m_A0", "m_A_intake", "m_B_intake"]
+    assert intake_power_for_car(sims, [0.2, 0.8, 0.1], "A") == pytest.approx(0.8)
+    assert intake_power_for_car(sims, [0.2, 0.8, 0.1], "B") == pytest.approx(0.1)
+    assert intake_power_for_car(sims, [0.2, 0.8, 0.1], "C") == 0.0
+
+
 def test_ab_config_and_java_cross_check():
     from robot_config import load_and_check
-    cfg = load_and_check(ROOT / "examples" / "java" / "robot_config_AB.yaml",
-                         ROOT / "examples" / "java" / "DualShoot.java")
+    cfg = load_and_check(
+        ROOT / "examples" / "java" / "robot_config_starterbot_AB.yaml",
+        ROOT / "examples" / "java" / "DualStarterbotAuto.java")
     motors = cfg["motors"]
-    assert "leftFrontA" in motors and "leftFrontB" in motors
+    assert "left_front_drive_A" in motors and "left_front_drive_B" in motors
     sims = {v["sim"] for v in motors.values()}
     assert "m_A0" in sims and "m_B0" in sims
 
@@ -63,17 +72,18 @@ def test_ab_config_and_java_cross_check():
 def test_gui_default_example_is_dual():
     from biobuzz_sim.gui import control_center as cc
     java, cfg = cc.java_example_paths(ROOT)
-    assert java is not None and java.name == "DualShoot.java"
-    assert cfg is not None and cfg.name == "robot_config_AB.yaml"
+    assert java is not None and java.name == "DualStarterbotAuto.java"
+    assert cfg is not None and cfg.name == "robot_config_starterbot_AB.yaml"
 
 
 @pytest.mark.slow
 def test_dual_shoot_scores_tip():
-    """端到端：DualShoot 应打出 LEAVE + TIP（≈26）。墙钟约 1–2 分钟。"""
+    """端到端：DualStarterbotAuto 应打出 LEAVE + TIP（≈26）。墙钟约 1–2 分钟。"""
     from run_java_auto import main
     code = main([
-        str(ROOT / "examples" / "java" / "DualShoot.java"),
-        "--config", str(ROOT / "examples" / "java" / "robot_config_AB.yaml"),
+        str(ROOT / "examples" / "java" / "DualStarterbotAuto.java"),
+        "--config",
+        str(ROOT / "examples" / "java" / "robot_config_starterbot_AB.yaml"),
         "--seed", "0",
         "--json", str(ROOT / "logs" / "_dual_shoot_test.json"),
     ])

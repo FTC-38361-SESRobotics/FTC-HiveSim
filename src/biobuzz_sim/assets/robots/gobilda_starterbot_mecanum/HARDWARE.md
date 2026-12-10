@@ -44,3 +44,14 @@ CAD 约定：车头 +X，左侧 +Y，轮底触地相对车架中心 z≈−52 
 | 轴组相对车架中心后移 | 0.024 |
 | 侧轨长 | 0.384（15 孔 U 槽） |
 | 整车外包络 | ≈0.452 × 0.452 × 0.309 |
+
+## 质量（公开规格）
+
+| 项 | 值 | 来源 |
+|---|---|---|
+| Strafer Chassis Kit 组装 | 4269 g | goBILDA 3209-0001-0007 |
+| DECODE 麦轮 StarterBot + REV Hub | 6125 g（13.5 lb） | [DECODE Resource Guide](https://www.gobilda.com/ftc-starter-bot-resource-guide-decode/) Assembled Weight |
+| REV 12V Slim Battery | 567 g | REV-31-1302 |
+| **上场整备（仿真用）** | **6692 g ≈ 6.69 kg** | 6125 g + 电池（Hub 已含在 Assembled） |
+
+BIOBUZZ（2026–2027）麦轮 StarterBot 同为 Strafer + Starter Kit + Hub；仿真按 DECODE 官方 Assembled + 上场电池分配惯量（`physics/robot_mass.py`），不写死高度钉扎。

@@ -6,13 +6,13 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 /**
- * 30 秒 AUTO：A 车开到红方西侧投篮站位 ≈(-0.62, +1.27) 并射击。
+ * 30 秒 AUTO：A 车开到红方西侧投篮站位并射击。
  *
  * 起点 (-1.24, -0.43)，开局朝 +x。模拟器底盘只有机身前进（vx），
  * 所以每一步都是「先转向、再前进」。
  *
- * 时序按 StarterBot 惯性底盘 + field_collision 重标定（2026-12-07）：
- * 原地转 ~520 ms ≈ 90°；过长会偏航撞墙，北进被卡住。
+ * 时序按 StarterBot ready 质量（~6.7 kg）+ field_collision 重标定：
+ * 北进加长、东进缩短，保证发射水平距 ≥ 0.80 m 才能解出弹道。
  */
 @Autonomous(name = "AutoShoot")
 public class AutoShoot extends LinearOpMode {
@@ -37,9 +37,9 @@ public class AutoShoot extends LinearOpMode {
         stop(lf, rf, lb, rb);
         sleep(150);
 
-        // ② 北进到 y≈+1.35
+        // ② 北进到 y≈+1.43
         drive(lf, rf, lb, rb, 0.55);
-        sleep(2100);
+        sleep(2800);
         stop(lf, rf, lb, rb);
         sleep(150);
 
@@ -49,15 +49,15 @@ public class AutoShoot extends LinearOpMode {
         stop(lf, rf, lb, rb);
         sleep(150);
 
-        // ④ 东进到 x≈-0.62
+        // ④ 东进到 x≈-0.58（勿贴太近，dh≥0.80）
         drive(lf, rf, lb, rb, 0.50);
-        sleep(900);
+        sleep(400);
         stop(lf, rf, lb, rb);
         sleep(150);
 
-        // ⑤ 右转对准格口（约 -66°）
+        // ⑤ 右转对准格口
         spin(lf, rf, lb, rb, -1.0);
-        sleep(420);
+        sleep(700);
         stop(lf, rf, lb, rb);
         sleep(250);
 

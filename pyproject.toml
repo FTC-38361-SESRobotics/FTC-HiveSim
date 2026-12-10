@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "biobuzz-sim"
-version = "0.8.6"
+version = "0.8.7"
 description = "BIOBUZZ HIVE simulator (unofficial)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -18,6 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0"]
+present = ["PyOpenGL>=3.1", "pygame>=2.5"]
 
 [project.scripts]
 biobuzz-sim = "biobuzz_sim.gui.sandbox:run_gui"

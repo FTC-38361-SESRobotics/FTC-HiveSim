@@ -14,7 +14,8 @@ python run_ops.py --seed 3
 
 | 区域 | 内容 |
 |---|---|
-| 中央 | 实时 MuJoCo 画面（拖拽轨道、滚轮缩放） |
+| **观赛大屏**（独立窗） | OpenGL 实时 3D + 比分/TIP/事件 HUD（见 [OPS_PRESENT.md](OPS_PRESENT.md)） |
+| 中央 Tk | GL 可用时为控制台提示；降级时为 MuJoCo 离屏画面 |
 | 左轨 | 暂停/重开/seed、倍速、人手座位、相机、AIM MAP、Java 后台、验收自动 |
 | 右轨 | 红蓝比分、TIP 载荷条、四车位姿表、飞轮/对准、事件 |
 | 底条 | 比分差 / 红 TIP% / A 车速 曲线；验收灯 |

@@ -21,12 +21,13 @@ from biobuzz_sim.match.runner import MatchRunner
 from biobuzz_sim.ops.telemetry import build_telemetry
 
 ROOT = Path(__file__).resolve().parents[3]
-RENDER_W, RENDER_H = 960, 640
+# 降级路径分辨率（独立 OpenGL 观赛时不建 Renderer）
+RENDER_W, RENDER_H = 640, 400
 JPEG_QUALITY = 70
 
 
 class MatchSession:
-    def __init__(self, seed: int = 0):
+    def __init__(self, seed: int = 0, prefer_gl_present: bool = True):
         self.seed = int(seed)
         self.speed = 1.0
         self.paused = False
@@ -51,6 +52,8 @@ class MatchSession:
         self.cam_obj = mujoco.MjvCamera()
         self._last_jpeg = b""
         self._frame_i = 0
+        self.prefer_gl_present = bool(prefer_gl_present)
+        self.use_gl_present = False
         self.rebuild()
 
     # ---------------------------------------------------------------- build
@@ -63,7 +66,6 @@ class MatchSession:
                     self.runner.close()
                 except Exception:  # noqa: BLE001
                     pass
-            rng = None
             self.runner = MatchRunner(
                 seed=self.seed, visuals=True, field_collision=True)
             # Scripted AI both sides
@@ -72,8 +74,12 @@ class MatchSession:
             self.runner.policies["blue"] = ScriptedPolicy(
                 "blue", self.runner.rng)
             self.runner.manual = None
-            self.renderer = mujoco.Renderer(
-                self.runner.world.model, height=RENDER_H, width=RENDER_W)
+            # GL 观赛时不建 MuJoCo Renderer（全屏卡顿主因）
+            if self.use_gl_present:
+                self.renderer = None
+            else:
+                self.renderer = mujoco.Renderer(
+                    self.runner.world.model, height=RENDER_H, width=RENDER_W)
             self.orbit.apply_preset("overview")
             self._wall0 = time.perf_counter()
             self._sim_anchor = float(self.runner.clock.t)
@@ -82,6 +88,73 @@ class MatchSession:
             self.hist_speed_a.clear()
             self.java_status = {"state": "idle"}
             self._apply_seat_locked()
+
+    def enable_gl_present(self, on: bool) -> None:
+        """切换呈现后端；会重建 Renderer（开 GL 时拆掉）。"""
+        on = bool(on)
+        if on == self.use_gl_present:
+            return
+        self.use_gl_present = on
+        with self._lock:
+            if on:
+                self.renderer = None
+            elif self.runner is not None and self.renderer is None:
+                self.renderer = mujoco.Renderer(
+                    self.runner.world.model, height=RENDER_H, width=RENDER_W)
+
+    def pose_snapshot(self) -> Optional[dict]:
+        with self._lock:
+            m = self.runner
+            if m is None:
+                return None
+            snap = m.world.pose_snapshot()
+            # 观赛窗 HUD：比分 / 阶段 / TIP 载荷（不经 Renderer）
+            try:
+                from biobuzz_sim.ops.telemetry import tip_load_pct
+                sc = m.score.summary()
+                snap["hud"] = {
+                    "t": float(m.clock.t),
+                    "phase": str(m.clock.phase),
+                    "remaining": float(m.clock.remaining),
+                    "paused": bool(self.paused),
+                    "speed": float(self.speed),
+                    "seed": int(self.seed),
+                    "score": {
+                        "red": int(sc["red"]["score"]),
+                        "blue": int(sc["blue"]["score"]),
+                    },
+                    "tips": {
+                        "red": int(sc["red"]["tips"]),
+                        "blue": int(sc["blue"]["tips"]),
+                    },
+                    "tip_pct": {
+                        "red": float(tip_load_pct(m.world, "red")),
+                        "blue": float(tip_load_pct(m.world, "blue")),
+                    },
+                    "camera": self.orbit.mode,
+                }
+                # 最近事件（观赛窗滚动条）
+                evs = []
+                for e in list(m.score.events)[-6:]:
+                    evs.append({
+                        "t": round(float(e.t), 1),
+                        "alliance": e.alliance,
+                        "kind": e.kind,
+                        "points": int(e.points),
+                    })
+                snap["hud"]["events"] = evs
+            except Exception:  # noqa: BLE001
+                snap["hud"] = {"t": float(snap.get("t", 0.0)), "phase": "—"}
+            # 跟随相机：把 look 钉到目标车
+            fk = self.orbit.follow_key
+            if fk and fk in (snap.get("robots") or {}):
+                p = snap["robots"][fk]["pos"]
+                self.orbit.look = [float(p[0]), float(p[1]),
+                                   float(p[2]) + 0.15]
+            self._frame_i += 1
+            if self._frame_i % 2 == 0:
+                self._push_history_locked()
+            return snap
 
     def close(self) -> None:
         with self._lock:
@@ -335,8 +408,8 @@ class MatchSession:
                 "examples/java/AutoShootPinpoint.java",
                 "examples/java/robot_config_A_pinpoint.yaml"),
             "dual": (
-                "examples/java/DualShoot.java",
-                "examples/java/robot_config_AB.yaml"),
+                "examples/java/DualStarterbotAuto.java",
+                "examples/java/robot_config_starterbot_AB.yaml"),
         }
         if which not in mapping:
             self.java_status = {"state": "FAIL", "detail": f"unknown {which}"}

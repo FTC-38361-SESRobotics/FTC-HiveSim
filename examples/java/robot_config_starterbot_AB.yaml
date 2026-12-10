@@ -1,0 +1,73 @@
+# goBILDA StarterBot Mecanum — 红队 A+B（官方 DS 名 + _A/_B 后缀）
+# 配套：DualStarterbotAuto.java
+# 单车官方名见 robot_config_starterbot_A.yaml / HARDWARE.md
+name: "goBILDA StarterBot Mecanum（红 A+B）"
+
+motors:
+  left_front_drive_A:
+    sim: m_A0
+    kind: drive
+    inverted: false
+  right_front_drive_A:
+    sim: m_A1
+    kind: drive
+    inverted: false
+  left_back_drive_A:
+    sim: m_A2
+    kind: drive
+    inverted: false
+  right_back_drive_A:
+    sim: m_A3
+    kind: drive
+    inverted: false
+  intake_A:
+    sim: m_A_intake
+    kind: intake
+  launcher_A:
+    sim: m_A_launch0
+    kind: launch
+
+  left_front_drive_B:
+    sim: m_B0
+    kind: drive
+    inverted: false
+  right_front_drive_B:
+    sim: m_B1
+    kind: drive
+    inverted: false
+  left_back_drive_B:
+    sim: m_B2
+    kind: drive
+    inverted: false
+  right_back_drive_B:
+    sim: m_B3
+    kind: drive
+    inverted: false
+  intake_B:
+    sim: m_B_intake
+    kind: intake
+  launcher_B:
+    sim: m_B_launch0
+    kind: launch
+
+servos:
+  left_intake_servo_A:
+    sim: servo_A_claw
+    range_deg: [0, 360]
+  right_intake_servo_A:
+    sim: servo_A_hood
+    range_deg: [0, 360]
+  left_intake_servo_B:
+    sim: servo_B_claw
+    range_deg: [0, 360]
+  right_intake_servo_B:
+    sim: servo_B_hood
+    range_deg: [0, 360]
+
+sensors:
+  imu_A:
+    sim: imu_A
+    kind: imu
+  imu_B:
+    sim: imu_B
+    kind: imu

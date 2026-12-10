@@ -101,6 +101,18 @@ def launch_power_for_car(motor_sim: Sequence[str], powers: Sequence[float],
     return best
 
 
+def intake_power_for_car(motor_sim: Sequence[str], powers: Sequence[float],
+                         car: str) -> float:
+    """该车 intake 电机功率绝对值（多口取最大）。"""
+    best = 0.0
+    for i, sim in enumerate(motor_sim):
+        if car_key_from_sim(sim) != car or "intake" not in sim:
+            continue
+        if i < len(powers):
+            best = max(best, abs(float(powers[i])))
+    return best
+
+
 def cars_with_drive(motor_sim: Sequence[str]) -> List[str]:
     """配置里出现过驱动轮的车号（有序列表）。"""
     seen = []
@@ -181,11 +193,12 @@ class JavaMatch:
             ex.action = Action("drive", vx=vx, vy=vy, wz=wz)
 
     def _apply_aux(self, w) -> None:
-        """舵机状态记录 + 发射电机门控出手（不再重复调 _apply_mecanum）。"""
+        """舵机状态记录 + intake 吸球 + 发射电机门控出手（不再重复调 _apply_mecanum）。"""
         for key, rob in w.robots.items():
             if rob.alliance != self.alliance:
                 continue
             self._apply_servos(w, key)
+            self._maybe_intake_from_motor(w, key, rob)
             self._maybe_fire_from_motor(w, key, rob)
 
     def _sensor_kind_map(self) -> Dict[str, str]:
@@ -604,11 +617,29 @@ class JavaMatch:
             else:
                 w._apply_mecanum(rob, 0.0, 0.0, 0.0, dt=dt)
             self._apply_servos(w, key)
+            self._maybe_intake_from_motor(w, key, rob)
             self._maybe_fire_from_motor(w, key, rob)
 
     def _apply_servos(self, w, key: str) -> None:
         """舵机状态只在 Java/Python 侧记录，不写进物理。"""
         self._servo_state = list(self._last_servos)
+
+    def _maybe_intake_from_motor(self, w, key: str, rob) -> None:
+        """intake 功率够大 → 与 AI 同一套车头口运动学吸球（官方 TeleOp 开吸即收）。"""
+        ip = intake_power_for_car(self.motor_sim, self._last_motors, key)
+        if ip < 0.30:
+            return
+        ex = self._execs.get(key)
+        if ex is None:
+            ex = self._make_executor(w, key)
+            if ex is None:
+                return
+            self._execs[key] = ex
+        try:
+            ex.manual_intake = True
+            ex._try_pickup()
+        except Exception:  # noqa: BLE001
+            pass
 
     def _maybe_fire_from_motor(self, w, key: str, rob) -> None:
         """发射电机功率够大 → 仅在站位/朝向合格时出手。
@@ -642,9 +673,9 @@ class JavaMatch:
         """站位靠近任一本方站位，且朝向对准格口。"""
         from biobuzz_sim.match.executor import AIM_TOL_DEG, STANCE_TOL
 
-        # Java 开环走位比 AI 跟踪粗，门禁略放宽
-        stance_tol = STANCE_TOL + 0.40          # ≈0.70 m
-        aim_tol = math.radians(AIM_TOL_DEG + 10.0)  # ≈19°
+        # Java 开环走位比 AI 跟踪粗，门禁再放宽（观赛开环难以锁 10°）
+        stance_tol = STANCE_TOL + 0.55          # ≈0.85 m
+        aim_tol = math.radians(AIM_TOL_DEG + 28.0)  # ≈37°
 
         pos = w.data.xpos[ex.robot.body]
         p2 = (float(pos[0]), float(pos[1]))

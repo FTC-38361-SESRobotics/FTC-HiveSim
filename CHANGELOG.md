@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.8.7 — 2026-12-10
+
+### 场地布置合规 + 底盘稳定 + 分步观赛 AUTO
+
+- **TU09 / G304 开局**：机器人贴围墙且避开 LOADING ZONE；花园花粉贴墙成列并钉住至吸取（修复 settle 内缩把球挤出 GARDEN）
+- **底盘**：named 滚子接触同样钉高/软拉平；直线航向锁定，抑制左右蛇行与翘头
+- **Java 双车 AUTO**：`DualStarterbotAuto` 分步 go/turn/settle（先离墙再转向）；B 让路；seed0 仍 **LEAVE+TIP ≈26**
+- **Named STEP 装配 / Present LOD / 质量标定**：`robot_named`、`docs/STEP_NAMED_ASSEMBLY.md`、`docs/OPS_PRESENT.md`、bench 入口
+- 新增场地布置自检：`tests/test_field_setup_rules.py`
+
+### 验证
+- `test_field_setup_rules` / `test_ball_settle` / `test_java_auto_dual`（含 tip）绿
+
 ## v0.8.6 — 2026-12-09
 
 ### 运维大屏 + 底盘稳定 + 视觉修复

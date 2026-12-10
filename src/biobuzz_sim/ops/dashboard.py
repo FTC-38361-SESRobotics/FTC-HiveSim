@@ -1,4 +1,7 @@
-"""本机运维大屏（Tk）—— 真 MuJoCo 视口 + 遥测 / 座位 / 验收。
+"""本机运维大屏（Tk HUD）+ 独立 OpenGL 观赛窗。
+
+MuJoCo 只做物理；3D 默认由 pygame/OpenGL 绘制。GL 不可用时降级
+低分辨率 MuJoCo Renderer → Tk canvas。
 
     python run_ops.py
 """
@@ -20,6 +23,7 @@ from biobuzz_sim.gui.theme import (
 )
 from biobuzz_sim.match.policies import ManualPolicy
 from biobuzz_sim.ops.session import RENDER_H, RENDER_W, MatchSession
+from biobuzz_sim.present import try_open_present
 
 VIEW_BG = "#000000"
 RAIL = "#121a24"
@@ -71,16 +75,28 @@ def _mk_btn(parent, text, cmd, width=8):
 
 class OpsDashboard:
     def __init__(self, seed: int = 0):
-        # 先建 Tk，再开 MuJoCo Renderer，避免 Windows 上 GL/窗口句柄互相踩
+        # 先建 Tk，再尝试独立 OpenGL 观赛窗（失败则降级 MuJoCo Renderer）
         self.root = tk.Tk()
         self.root.title("BIOBUZZ · 本机运维大屏")
         self.root.configure(bg=BG)
         self.root.geometry("1440x900")
         self.root.minsize(1200, 720)
         self.root.update_idletasks()
-        self.session = MatchSession(seed=seed)
+        self.session = MatchSession(seed=seed, prefer_gl_present=True)
+        # 与 Tk 同进程禁止 GLUT（Windows 上会 No valid context / 闪退）
+        self.present = try_open_present(width=1440, height=900,
+                                        allow_glut=False)
+        if self.present is not None:
+            self.session.enable_gl_present(True)
+            self._status_mode = "OpenGL 观赛大屏 · MuJoCo 仅物理"
+            # 观赛窗 1–8 与 Tk 相机预设同步
+            self.present.set_preset_callback(self._on_present_preset)
+        else:
+            self.session.enable_gl_present(False)
+            self._status_mode = "MuJoCo Renderer（ops LOD）"
         print(f"[ops] seed={seed} ready  robots="
-              f"{list(self.session.runner.world.robots)}", flush=True)
+              f"{list(self.session.runner.world.robots)}  "
+              f"present={self._status_mode}", flush=True)
 
         self.binder = ManualBinder()
         self.photo = None
@@ -91,13 +107,16 @@ class OpsDashboard:
         self._drag_frames = 0
         self._loop_t0 = time.perf_counter()
         self.TARGET_DT = 1.0 / 60.0
+        self._cfg_t = 0.0
+        self._blit_size: Tuple[int, int] = (0, 0)
+        self._resize_blit_t = 0.0
         self._cam_btns: Dict[str, tk.Button] = {}
         self._seat_var = tk.StringVar(value="off")
         self._speed_var = tk.DoubleVar(value=1.0)
         self._seed_var = tk.StringVar(value=str(seed))
         self._java_var = tk.StringVar(value="autoshoot")
         self._accept_key = tk.StringVar(value="all_auto")
-        self._status_conn = tk.StringVar(value="本机会话")
+        self._status_conn = tk.StringVar(value=self._status_mode)
         self._phase_var = tk.StringVar(value="—")
         self._score_var = tk.StringVar(value="0  :  0")
         self._meta_var = tk.StringVar(value="")
@@ -112,9 +131,11 @@ class OpsDashboard:
             k: tk.StringVar(value=f"{k} —") for k in ("A", "B", "C", "D")
         }
         self._lamps: Dict[str, tk.Label] = {}
+        self._gl_hint_id = None
 
         self._build()
         self._bind_keys()
+        self.root.bind("<Configure>", self._on_root_configure)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(16, self._loop)
 
@@ -124,7 +145,7 @@ class OpsDashboard:
         top.pack(fill="x", side="top")
         tk.Label(top, text="BIOBUZZ  OPS", bg=BG, fg=CYAN,
                  font=("Segoe UI", 11, "bold")).pack(side="left", padx=(12, 6))
-        tk.Label(top, text="本机 MuJoCo 大屏 · 非网页", bg=BG, fg=MUTED,
+        tk.Label(top, text="Tk 控制台 · 3D 独立 OpenGL（可降级）", bg=BG, fg=MUTED,
                  font=("Microsoft YaHei UI", 9)).pack(side="left")
         tk.Label(top, textvariable=self._status_conn, bg=BG, fg=GREEN,
                  font=("Consolas", 9)).pack(side="right", padx=12)
@@ -156,6 +177,13 @@ class OpsDashboard:
         self.canvas.bind("<B1-Motion>", self._orbit_move)
         self.canvas.bind("<ButtonRelease-1>", self._orbit_release)
         self.canvas.bind("<MouseWheel>", self._orbit_wheel)
+        if self.present is not None:
+            self._gl_hint_id = self.canvas.create_text(
+                24, 80, anchor="nw", fill="#8aa0b5",
+                font=("Microsoft YaHei UI", 12),
+                text="3D 观赛大屏已弹出（比分/TIP/事件叠在画面上）\n"
+                     "拖拽旋转 · 滚轮缩放 · 1–8 相机 · F11 全屏\n"
+                     "本窗为控制台：座位 / 倍速 / 验收 / Java AUTO")
 
         right = tk.Frame(body, bg=RAIL, width=300)
         right.pack(side="right", fill="y")
@@ -342,6 +370,13 @@ class OpsDashboard:
     def _on_seat(self) -> None:
         self.session.set_seat(self._seat_var.get())
 
+    def _on_present_preset(self, name: str) -> None:
+        """观赛窗快捷键切相机时，同步 session / Tk 高亮。"""
+        self.session.set_camera(name)
+        for n, b in self._cam_btns.items():
+            b.configure(bg="#1e3a4a" if n == name else "#182230",
+                        fg=CYAN if n == name else FG)
+
     def _set_cam(self, name: str) -> None:
         self.session.set_camera(name)
         self._dirty = True
@@ -434,8 +469,37 @@ class OpsDashboard:
         self.session.zoom(0.9 if e.delta > 0 else 1.1)
         self._dirty = True
 
+    def _on_root_configure(self, event) -> None:
+        if event.widget is not self.root:
+            return
+        self._cfg_t = time.perf_counter()
+
+    def _window_moving(self) -> bool:
+        """拖动标题栏或拉边框时，Windows 会嵌套处理 Configure。"""
+        return (time.perf_counter() - self._cfg_t) < 0.20
+
+    def _blit_cached_throttled(self) -> None:
+        if self._cached_rgb is None:
+            return
+        cw = max(1, self.canvas.winfo_width())
+        ch = max(1, self.canvas.winfo_height())
+        if (cw, ch) == self._blit_size:
+            return
+        now = time.perf_counter()
+        if now - self._resize_blit_t < 0.08:
+            return
+        self._resize_blit_t = now
+        self._blit(self._cached_rgb)
+
     # ---------------------------------------------------------------- loop
     def _loop(self) -> None:
+        if self._window_moving() and self.present is None:
+            try:
+                self._blit_cached_throttled()
+            except Exception:  # noqa: BLE001
+                pass
+            self.root.after(16, self._loop)
+            return
         t0 = time.perf_counter()
         try:
             self._apply_manual()
@@ -443,24 +507,38 @@ class OpsDashboard:
             catch = 2 if dragging else max(
                 2, min(12, int(2 + float(self.session.speed) * 2)))
             self.session.tick(max_catchup=catch)
-            need_draw = (
-                (not self.session.paused) or self._dirty
-                or self._cached_rgb is None)
-            if dragging:
-                self._drag_frames += 1
-                if self._drag_frames % 3 != 0 and self._cached_rgb is not None:
-                    need_draw = False
-            else:
-                self._drag_frames = 0
-            if need_draw:
-                rgb = self.session.render_rgb_array()
-                if rgb is not None:
-                    self._cached_rgb = rgb
-                    self._blit(rgb)
+
+            if self.present is not None:
+                try:
+                    if not self.present.poll(self.session.orbit):
+                        self._fallback_mujoco("观赛窗已关")
+                    else:
+                        snap = self.session.pose_snapshot()
+                        if snap is not None:
+                            self.present.draw(snap, self.session.orbit)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[ops] 观赛窗异常，降级：{exc}", flush=True)
+                    self._fallback_mujoco("观赛窗异常")
+            if self.present is None:
+                need_draw = (
+                    (not self.session.paused) or self._dirty
+                    or self._cached_rgb is None)
+                if dragging:
+                    self._drag_frames += 1
+                    if (self._drag_frames % 3 != 0
+                            and self._cached_rgb is not None):
+                        need_draw = False
+                else:
+                    self._drag_frames = 0
+                if need_draw:
+                    rgb = self.session.render_rgb_array()
+                    if rgb is not None:
+                        self._cached_rgb = rgb
+                        self._blit(rgb)
+                        self._dirty = False
+                elif self._cached_rgb is not None and self._dirty:
+                    self._blit(self._cached_rgb)
                     self._dirty = False
-            elif self._cached_rgb is not None and self._dirty:
-                self._blit(self._cached_rgb)
-                self._dirty = False
             now = time.perf_counter()
             if now - self._hud_t >= 0.1:
                 self._hud_t = now
@@ -478,6 +556,7 @@ class OpsDashboard:
         # 优先按渲染缓冲 letterbox（同尺寸时零缩放）
         img, ox, oy = letterbox_image(rgb, cw, ch)
         self.photo = ImageTk.PhotoImage(img)
+        self._blit_size = (cw, ch)
         if self._img_id is None:
             self._img_id = self.canvas.create_image(ox, oy, anchor="nw",
                                                     image=self.photo)
@@ -571,7 +650,31 @@ class OpsDashboard:
                     f"[{k}] {acc[k].get('state')}\n{acc[k].get('detail', '')[:350]}")
                 break
 
+    def _fallback_mujoco(self, reason: str) -> None:
+        try:
+            if self.present is not None:
+                self.present.close()
+        except Exception:  # noqa: BLE001
+            pass
+        self.present = None
+        self.session.enable_gl_present(False)
+        self._status_conn.set(f"MuJoCo Renderer（{reason}）")
+        if self._gl_hint_id is not None:
+            try:
+                self.canvas.delete(self._gl_hint_id)
+            except Exception:  # noqa: BLE001
+                pass
+            self._gl_hint_id = None
+        self._dirty = True
+        self._cached_rgb = None
+
     def _on_close(self) -> None:
+        try:
+            if self.present is not None:
+                self.present.close()
+                self.present = None
+        except Exception:  # noqa: BLE001
+            pass
         try:
             self.session.close()
         except Exception:  # noqa: BLE001

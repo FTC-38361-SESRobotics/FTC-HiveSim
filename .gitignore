@@ -21,6 +21,9 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
+# Generated per-part assembly meshes (rebuild: python tools/build_named_assembly.py)
+src/biobuzz_sim/assets/robots/gobilda_starterbot_mecanum/meshes/named/*.obj
+
 # Runtime artifacts
 logs/
 artifacts/

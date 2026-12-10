@@ -1,4 +1,4 @@
-"""场地碰撞体素过滤 + A 架腿/斜撑/脚边横撑（防穿模、中央可过）。"""
+"""场地碰撞体素过滤 + A 架腿/斜撑/横梁（防穿模）。"""
 from __future__ import annotations
 
 import math
@@ -21,6 +21,9 @@ AFRAME_LEG_HALF = (0.050, 0.050, 0.30)
 AFRAME_LEG_Z = 0.32
 # 顶汇聚点（手册/STEP：顶梁附近）
 AFRAME_PEAK = (0.0, 0.015, 1.02)
+
+# 贴地脚垫：仅这些允许用通道过滤；横梁/斜撑不再「为了从下面过」删掉
+FOOT_PAD_Z_MAX = 0.20
 
 
 def voxel_blocks_robot(entry: Mapping[str, Any]) -> bool:
@@ -63,14 +66,12 @@ def _seg_boxes(p0: Tuple[float, float, float],
     length = math.sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2 + (z1 - z0) ** 2)
     if length < 1e-6:
         return out
-    half_along = 0.5 * length / n + 0.01
     r = radius
     for i in range(n):
         t = (i + 0.5) / n
         cx = x0 + (x1 - x0) * t
         cy = y0 + (y1 - y0) * t
         cz = z0 + (z1 - z0) * t
-        # 按段方向分配半尺寸，保证覆盖杆粗
         dx = abs(x1 - x0) / n * 0.55 + r
         dy = abs(y1 - y0) / n * 0.55 + r
         dz = abs(z1 - z0) / n * 0.55 + r
@@ -78,31 +79,18 @@ def _seg_boxes(p0: Tuple[float, float, float],
     return out
 
 
-# 车身（含 18 in 挡板）顶大约 0.22 m。低于这条线、又伸进四腿之间的盒子会把人手挡在外面。
-CHASSIS_TOP_Z = 0.24
-# 四腿之间、人手要能开进去的区域（车心大约还能再往里 0.23 m）
-DRIVE_LANE_X = 0.50
-DRIVE_LANE_Y = 0.36
-
-
-def _blocks_drive_lane(pos: Tuple[float, float, float],
-                       half: Tuple[float, float, float]) -> bool:
-    """底盘高度上、盒子是否伸进四腿之间的通道。"""
-    z0 = pos[2] - half[2]
-    if z0 >= CHASSIS_TOP_Z:
-        return False
-    x0, x1 = pos[0] - half[0], pos[0] + half[0]
-    y0, y1 = pos[1] - half[1], pos[1] + half[1]
-    return not (x1 < -DRIVE_LANE_X or x0 > DRIVE_LANE_X
-                or y1 < -DRIVE_LANE_Y or y0 > DRIVE_LANE_Y)
+def _is_foot_pad(pos: Tuple[float, float, float],
+                 half: Tuple[float, float, float]) -> bool:
+    """贴地胖脚垫（会堵进站走廊）；横梁/斜撑不是脚垫。"""
+    return (pos[2] + half[2]) <= FOOT_PAD_Z_MAX
 
 
 def aframe_leg_boxes() -> List[Tuple[Tuple[float, float, float],
                                        Tuple[float, float, float]]]:
-    """四角立柱 + 高于底盘的斜腿/横撑。
+    """四角立柱 + 斜腿 + 与视觉对齐的中低横梁。
 
-    底盘高度（≤0.24 m）只留脚柱，不把斜撑/横杆伸进四腿之间，
-    否则导航能规划进去、人手一偏就被空气墙挡住。
+    横梁中心约 0.30 / 0.42 m：StarterBot 上车架/飞轮会撞到，不能再穿「梁下」。
+    仅滤掉贴地脚垫；斜撑与横梁完整保留。
     """
     hx, hy, hz = AFRAME_LEG_HALF
     out: List[Tuple[Tuple[float, float, float],
@@ -112,23 +100,50 @@ def aframe_leg_boxes() -> List[Tuple[Tuple[float, float, float],
     for fx, fy in AFRAME_FEET:
         out.append(((fx, fy, AFRAME_LEG_Z), (hx, hy, hz)))
         out.append(((fx, fy, 0.58), (0.042, 0.042, 0.16)))
-        # 斜腿从略高处起，避免贴地胖脚垫把西/南进站位走廊堵死（StarterBot 挡板外沿）
-        out.extend(_seg_boxes((fx, fy, 0.22), (px, py, pz), radius=0.028, n=6))
-        out.append(((fx, fy, 0.16), (0.045, 0.045, 0.08)))
+        # 斜腿从脚柱上方接到顶；整段保留，避免车从斜杆中间穿过去
+        out.extend(_seg_boxes((fx, fy, 0.18), (px, py, pz), radius=0.030, n=8))
+        out.append(((fx, fy, 0.10), (0.045, 0.045, 0.06)))
 
-    # 横撑放在挡板上方，连住腿，车从下面过
+    # 前后/左右横梁：对齐 A 架可视外轮廓，高度落在车体会碰到的区间
     for fy in (-0.44, 0.47):
-        out.append(((0.0, fy, 0.55), (0.50, 0.036, 0.04)))
+        out.append(((0.0, fy, 0.30), (0.52, 0.038, 0.035)))
+        out.append(((0.0, fy, 0.42), (0.50, 0.036, 0.035)))
         out.append(((0.0, fy, 0.78), (0.46, 0.032, 0.035)))
     for fx in (-0.58, 0.58):
-        out.append(((fx, 0.015, 0.55), (0.036, 0.40, 0.04)))
+        out.append(((fx, 0.015, 0.30), (0.038, 0.42, 0.035)))
+        out.append(((fx, 0.015, 0.42), (0.036, 0.40, 0.035)))
         out.append(((fx, 0.015, 0.78), (0.032, 0.36, 0.035)))
+
+    # 底座四边横连：frame 视觉/体素在 z≈0.02–0.07（跨度大，曾被 slab 过滤成「假墙」）
+    # 这是支架脚下真实的连接管，车会撞到，必须进碰撞。
+    out.extend(aframe_base_rails())
 
     kept: List[Tuple[Tuple[float, float, float],
                      Tuple[float, float, float]]] = []
     for pos, half in out:
-        # 底盘高度上凡是伸进四腿之间的，一律去掉（含贴脚斜撑的胖包围盒）
-        if _blocks_drive_lane(pos, half):
-            continue
+        if _is_foot_pad(pos, half):
+            # 脚垫只留在四角附近，不伸进场心
+            if abs(pos[0]) < 0.40 and abs(pos[1]) < 0.30:
+                continue
         kept.append((pos, half))
     return kept
+
+
+def aframe_base_rails() -> List[Tuple[Tuple[float, float, float],
+                                        Tuple[float, float, float]]]:
+    """A 架底部四周横连（CAD frame mesh / collision_voxel 量得）。
+
+    体素里有长条：
+      · y≈±0.42 的前后杆（z 贴地，hi≈0）→ 埋进地砖，不单独建
+      · x≈±0.60 的左右杆（z≈0.015 / 0.06）→ 高出地面，车架会穿
+      · 视觉 mesh 在 y≈±0.45 亦有 z≈0.02–0.05 的前后管
+    """
+    z_c, h_z = 0.040, 0.032  # 覆盖约 z=0.008–0.072
+    return [
+        # 前后
+        ((0.0, -0.450, z_c), (0.58, 0.032, h_z)),
+        ((0.0, 0.450, z_c), (0.58, 0.032, h_z)),
+        # 左右
+        ((-0.600, 0.015, z_c), (0.032, 0.45, h_z)),
+        ((0.600, 0.015, z_c), (0.032, 0.45, h_z)),
+    ]

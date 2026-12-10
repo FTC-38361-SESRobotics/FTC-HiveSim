@@ -1,0 +1,32 @@
+{
+  "schema": "biobuzz.auto/1",
+  "name": "red_starterbot_high",
+  "description": "主流双车 AUTO：预装齐射→补球翻 HIVE→再补球二次 TIP→PARK。目标≈ TIP40 + LEAVE6 + PARK10。",
+  "alliance": "red",
+  "on_timeout": "next",
+  "robots": {
+    "A": {
+      "steps": [
+        {"do": "shoot_hive", "until": "carried==0", "timeout": 8,
+         "note": "打空预装"},
+        {"do": "collect", "kind": "pollen", "until": "carried>=4", "timeout": 7},
+        {"do": "shoot_hive", "until": "carried==0", "timeout": 8,
+         "note": "第一次 TIP"},
+        {"do": "collect", "kind": "pollen", "until": "carried>=4", "timeout": 7},
+        {"do": "shoot_hive", "until": "carried==0", "timeout": 8,
+         "note": "第二次 TIP"},
+        {"do": "park", "until": "arrived", "timeout": 5}
+      ]
+    },
+    "B": {
+      "steps": [
+        {"do": "shoot_hive", "until": "carried==0", "timeout": 8},
+        {"do": "collect", "kind": "pollen", "until": "carried>=4", "timeout": 7},
+        {"do": "shoot_hive", "until": "carried==0", "timeout": 8},
+        {"do": "collect", "kind": "pollen", "until": "carried>=4", "timeout": 7},
+        {"do": "shoot_hive", "until": "carried==0", "timeout": 8},
+        {"do": "park", "until": "arrived", "timeout": 5}
+      ]
+    }
+  }
+}

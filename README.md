@@ -123,6 +123,10 @@ python run_auto.py examples/auto/red_2bot.json --seed 7 --full     # 整场
 
 ## 历史版本
 
+### v0.8.7
+
+- G304/花园布置合规、底盘航向锁定防翘、分步 DualStarterbotAuto；见 [CHANGELOG.md](CHANGELOG.md)
+
 ### v0.8.6
 
 - Ops 大屏、结构可见性、GripForce 轮 CAD、底盘钉高不穿地；见 [CHANGELOG.md](CHANGELOG.md)

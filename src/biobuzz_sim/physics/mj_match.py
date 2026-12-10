@@ -38,12 +38,13 @@ WALL_HEIGHT_M = 0.2946
 WALL_THICK_M = 0.02
 
 # HIVE 几何（与 PyBullet 版一致）
-# 起始位置：两车沿 y 错开 0.86 m，靠在各自联盟区一侧
-# （旧坐标 (−47,−35)/(−24,−47) 两车只隔 0.67 m，轮子会互顶；且 B 会被出生点校验推到场地中央）
-# 180° 旋转对称：红在西南，蓝在东北
+# G304.C：必须接触围墙。车半宽 0.2286 m → 西/东墙中心 |x|≈61.5 in。
+# G304.E：不得进入 LOADING ZONE。红 LZ y∈[-1.184,-0.607]；
+#   A 在 LZ 北侧 (y≈-12 in)，B 在 LZ 南侧 (y≈-58 in)，蓝对称。
+# 180° 旋转对称：红贴西墙，蓝贴东墙。
 ROBOT_START_IN = {
-    "red": [(-49.0, -17.0), (-49.0, -51.0)],
-    "blue": [(49.0, 17.0), (49.0, 51.0)],
+    "red": [(-61.5, -12.0), (-61.5, -58.0)],
+    "blue": [(61.5, 12.0), (61.5, 58.0)],
 }
 
 
@@ -80,7 +81,7 @@ class MjRobot:
     body: int
     cfg: RobotModelConfig
     start_xy: Tuple[float, float]
-    mass: float = 12.5
+    mass: float = 6.692
     carried: List[int] = field(default_factory=list)
     heading: float = 0.0
     waypoint: Optional[np.ndarray] = None
@@ -105,6 +106,9 @@ class MjRobot:
     cmd_wz: float = 0.0
     plane_yaw: float = 0.0
     plane_yaw_init: bool = False
+    # 纯平移时锁定开环航向，抑制左右蛇行
+    hold_yaw: float = 0.0
+    hold_yaw_on: bool = False
     # 麦轮侧向/偏航摩擦限幅力偶（step 内写入 xfrc，避免被清零）
     wrench_fx: float = 0.0
     wrench_fy: float = 0.0
@@ -135,6 +139,11 @@ class MjMatch:
         self.model: Optional[mujoco.MjModel] = None
         self.data: Optional[mujoco.MjData] = None
         self.elements: Dict[int, dict] = {}
+        # 花筒内初始花粉：无花壁碰撞，需运动学钉住，否则开场自由落体滚满场
+        self._flower_pins: Dict[int, np.ndarray] = {}
+        # 花园初始花粉（10.3.1 贴围墙成列）：settle/短步后钉回，避免被夹出场区
+        self._garden_pins: Dict[int, np.ndarray] = {}
+        self._garden_idx: List[int] = []
         self.robots: Dict[str, MjRobot] = {}
         self.hive_body: Dict[str, int] = {}
         self.hive_joint_q: Dict[str, int] = {}
@@ -192,7 +201,8 @@ class MjMatch:
                              '  <compiler angle="radian" autolimits="true"/>',
                              '  <option timestep="0.0041666667" integrator="implicitfast" '
                              'cone="elliptic" impratio="10" gravity="0 0 -9.81"/>',
-                             '  <default><geom friction="0.55" solref="0.008 1" '
+                             '  <size nconmax="8000" njmax="4000"/>',
+                             '  <default><geom friction="0.55" solref="0.012 1" '
                              'solimp="0.9 0.95 0.001"/></default>',
                              '  <visual>',
                              '    <global offwidth="2560" offheight="1600"/>',
@@ -211,12 +221,18 @@ class MjMatch:
         if self.visuals:
             from biobuzz_sim.physics import mj_scene
             from biobuzz_sim.physics.robot_model import starterbot_parts_asset_xml
+            from biobuzz_sim.physics.robot_named import asset_xml as named_asset_xml
+            from biobuzz_sim.physics.robot_named import ready as named_ready
             f_assets, field_geoms = mj_scene.build_field_assets(include_hives=False)
             h_assets, hive_red_geoms, hive_blue_geoms = mj_scene.build_hive_assets()
             asset_parts.append(f_assets)
             if "mesh " in h_assets:
                 asset_parts.append(h_assets)
-            part_assets = starterbot_parts_asset_xml()
+            if named_ready():
+                # 比赛物理世界用 ops LOD：少加载紧固件/电气视觉 mesh
+                part_assets = named_asset_xml(visual_lod="ops")
+            else:
+                part_assets = starterbot_parts_asset_xml()
             if part_assets:
                 asset_parts.append(part_assets)
         else:
@@ -227,7 +243,7 @@ class MjMatch:
         # 球不碰车架（只碰地/墙/球），避免轻球把底盘顶飞；拾取仍是运动学。
         parts.append(f'    <geom name="floor" type="plane" size="{_f(FIELD_HALF_M)} {_f(FIELD_HALF_M)} 0.1" '
                      'pos="0 0 -0.02" friction="0.55" rgba="0.30 0.36 0.28 1" '
-                     'solref="0.006 1" contype="1" conaffinity="4"/>')
+                     'solref="0.012 1" contype="1" conaffinity="4"/>')
         if field_geoms:
             parts.append(field_geoms)
         for sx, sy in ((0, 1), (0, -1), (1, 0), (-1, 0)):
@@ -237,7 +253,9 @@ class MjMatch:
             hy = WALL_THICK_M if sy else FIELD_HALF_M
             parts.append(f'    <geom type="box" pos="{_f(px)} {_f(py)} {_f(WALL_HEIGHT_M/2)}" '
                          f'size="{_f(hx)} {_f(hy)} {_f(WALL_HEIGHT_M/2)}" '
-                         'rgba="1 1 1 0.10" contype="8" conaffinity="6"/>')        # 场地零件的碰撞体：优先用**体素化**的 CAD 网格（贴形、含框架腿），
+                         'rgba="1 1 1 0.10" contype="8" conaffinity="22"/>')
+        # 场地零件的碰撞体：优先用**体素化**的 CAD 网格（贴形、含框架腿），
+        # conaffinity=22=2+4+16：结构 mesh + 滚子/球 + 车保险杠
         # 没有时退回旧的"一零件一 OBB"（框架腿会因稀疏被跳过 → 机器人穿过去）。
         if self.field_collision:
             import json
@@ -255,7 +273,7 @@ class MjMatch:
                     parts.append(
                         f'    <geom type="box" pos="{_f(px)} {_f(py)} {_f(pz)}" '
                         f'size="{_f(hx)} {_f(hy)} {_f(hz)}" '
-                        'friction="0.6" rgba="0 0 0 0" group="3" contype="8" conaffinity="6"/>'
+                        'friction="0.6" rgba="0 0 0 0" group="3" contype="8" conaffinity="22"/>'
                     )
             elif opath.is_file():
                 for e in json.loads(opath.read_text(encoding="utf-8")):
@@ -270,9 +288,9 @@ class MjMatch:
                         f'    <geom type="box" pos="{_f(px)} {_f(py)} {_f(pz)}" '
                         f'size="{_f(hx)} {_f(hy)} {_f(hz)}" '
                         f'quat="{_f(qw)} {_f(qx)} {_f(qy)} {_f(qz)}" '
-                        'friction="0.6" rgba="0 0 0 0" group="3" contype="8" conaffinity="6"/>'
+                        'friction="0.6" rgba="0 0 0 0" group="3" contype="8" conaffinity="22"/>'
                     )
-            # 稀疏体素腿会隧穿：补四根粗立柱，HIVE 正下方仍可穿行
+            # 稀疏体素腿会隧穿：补四根粗立柱 + 中段梁 + 底座横连
             from biobuzz_sim.physics.field_collision import aframe_leg_boxes
             for i, ((px, py, pz), (hx, hy, hz)) in enumerate(aframe_leg_boxes()):
                 parts.append(
@@ -280,8 +298,8 @@ class MjMatch:
                     f'pos="{_f(px)} {_f(py)} {_f(pz)}" '
                     f'size="{_f(hx)} {_f(hy)} {_f(hz)}" '
                     'friction="0.7" rgba="0 0 0 0" group="3" '
-                    'contype="8" conaffinity="6"/>'
-                )        # （原中央灰色立柱已删除：用户反馈它不该出现）
+                    'contype="8" conaffinity="22"/>'
+                )
 
         # HIVE
         # 铰链轴必须穿过 HIVE 支架的连接凸台、并落在架子支架的销孔里。
@@ -333,7 +351,7 @@ class MjMatch:
                     parts.append(vis)
             parts.append("    </body>")
 
-        # 机器人（比赛模式）：A/B 红，C/D 蓝，简化底盘（已实测最稳）
+        # 机器人（比赛模式）：A/B 红，C/D 蓝；有 manifest 时用 named 分零件装配
         if self.with_robots:
             parts.append(self._robots_xml())
 
@@ -427,11 +445,14 @@ class MjMatch:
                 va = self._qvel_adr(bid)
                 rad_b = self._ball_radius(bid)
                 cand = None
+                floor_z = -0.02 + rad_b + 0.001
+                lim = 1.65
                 for _try in range(40):
                     ang = float(self.rng.uniform(0, 2 * math.pi))
                     rad = float(self.rng.uniform(0.75, 1.35))
-                    c = np.array([rp[0] + rad * math.cos(ang),
-                                  rp[1] + rad * math.sin(ang), 0.12])
+                    cx = float(np.clip(rp[0] + rad * math.cos(ang), -lim, lim))
+                    cy = float(np.clip(rp[1] + rad * math.sin(ang), -lim, lim))
+                    c = np.array([cx, cy, floor_z])
                     if any(float(np.linalg.norm(c[:2] - m[:2])) < 0.10 for m in moved):
                         continue
                     bad = False
@@ -457,7 +478,10 @@ class MjMatch:
                         cand = c
                         break
                 if cand is None:
-                    cand = np.array([rp[0] + 0.9, rp[1] + 0.9, 0.12])
+                    cand = np.array([
+                        float(np.clip(rp[0] + 0.9, -lim, lim)),
+                        float(np.clip(rp[1] + 0.9, -lim, lim)),
+                        floor_z])
                 self.data.qpos[qa:qa + 3] = cand
                 self.data.qpos[qa + 3:qa + 7] = [1.0, 0.0, 0.0, 0.0]
                 self.data.qvel[va:va + 6] = 0.0
@@ -481,6 +505,8 @@ class MjMatch:
         if self.with_robots:
             self._validate_spawns()
 
+        mujoco.mj_forward(self.model, self.data)
+        self._settle_loose_balls()
         mujoco.mj_forward(self.model, self.data)
 
         # P0：构建完成后自检开局穿模。MjModel（标定台）与 MjMatch（主运行）
@@ -563,27 +589,71 @@ class MjMatch:
                     ("C", "blue", 0), ("D", "blue", 1))
 
     def _robots_xml(self) -> str:
-        """4 台简化底盘的 MJCF（不含 actuator 段）。"""
+        """4 台底盘的 MJCF（不含 actuator 段）。"""
         from biobuzz_sim.physics.robot_model import build_simple_robot
+        from biobuzz_sim.physics.robot_named import body_xml, ready as named_ready
 
+        use_named = named_ready() and bool(self.visuals)
+        self.named_contact = use_named
+        if use_named:
+            self.ROBOT_REST_Z = -0.02
         out: List[str] = []
         for key, alliance, idx in self.ROBOT_LAYOUT:
             x_in, y_in = ROBOT_START_IN[alliance][idx]
             color = ((0.86, 0.16, 0.16, 1.0) if alliance == "red"
                      else (0.14, 0.36, 0.92, 1.0))
-            rb = build_simple_robot(
-                key, f"robot_{key}", x_in * INCH, y_in * INCH,
-                fmt=_f, color=color, cad_mesh=bool(self.visuals))
-            out.append(rb.xml)
+            if use_named:
+                out.append(body_xml(
+                    key, f"robot_{key}", x_in * INCH, y_in * INCH, color, _f,
+                    visual_lod="ops"))
+            else:
+                rb = build_simple_robot(
+                    key, f"robot_{key}", x_in * INCH, y_in * INCH,
+                    fmt=_f, color=color, cad_mesh=bool(self.visuals))
+                out.append(rb.xml)
             self._robot_meta[key] = {"alliance": alliance,
                                      "start": (x_in * INCH, y_in * INCH)}
         return chr(10).join(out)
 
     def _robots_actuator_xml(self) -> str:
         from biobuzz_sim.physics.robot_model import actuator_xml
+        from biobuzz_sim.physics.robot_named import ready as named_ready
 
+        # named 装配：双进料辊 + 单飞轮（无 launch1 关节）
+        if named_ready() and bool(self.visuals):
+            return chr(10).join(
+                self._named_actuator_xml(k) for k, _, _ in self.ROBOT_LAYOUT)
         return chr(10).join(actuator_xml(k, fmt=_f, simple=True)
                             for k, _, _ in self.ROBOT_LAYOUT)
+
+    def _named_actuator_xml(self, key: str) -> str:
+        """与 robot_named.body_xml 关节对齐：4 驱动 + 2 intake + 1 launch。"""
+        from biobuzz_sim.physics.robot_model import (
+            MOTOR_DRIVE_RPM, MOTOR_DRIVE_STALL, MOTOR_INTAKE_RPM,
+            MOTOR_LAUNCH_RPM, MOTOR_LAUNCH_STALL,
+        )
+        drive_vel = MOTOR_DRIVE_RPM * 2 * math.pi / 60.0
+        intake_vel = MOTOR_INTAKE_RPM * 2 * math.pi / 60.0
+        launch_vel = MOTOR_LAUNCH_RPM * 2 * math.pi / 60.0
+        # 堵转按规格；瞬时峰值 ≤1.15×，避免多滚子接触时把车顶飞
+        peak = MOTOR_DRIVE_STALL * 1.15
+        out = []
+        for wi in range(4):
+            out.append(
+                f'    <velocity name="m_{key}{wi}" joint="wheel_{key}{wi}_j" '
+                f'kv="22" ctrlrange="{-drive_vel:.1f} {drive_vel:.1f}" '
+                f'forcerange="{-peak:.3f} {peak:.3f}"/>')
+        out.append(
+            f'    <velocity name="m_{key}_intake" joint="intake_{key}0" kv="4" '
+            f'ctrlrange="{-intake_vel:.1f} {intake_vel:.1f}" forcerange="-0.8 0.8"/>')
+        out.append(
+            f'    <velocity name="m_{key}_intake2" joint="intake_{key}1" kv="4" '
+            f'ctrlrange="{-intake_vel:.1f} {intake_vel:.1f}" forcerange="-0.8 0.8"/>')
+        out.append(
+            f'    <velocity name="m_{key}_launch0" joint="launch_{key}0" '
+            f'kv="2" ctrlrange="0 {launch_vel:.1f}" '
+            f'forcerange="{-MOTOR_LAUNCH_STALL:.3f} {MOTOR_LAUNCH_STALL:.3f}"/>')
+        return "\n".join(out)
 
     def _index_robots(self) -> None:
         """把 robot_* body / 执行器索引进 `self.robots`（每车一份能力参数）。"""
@@ -597,12 +667,18 @@ class MjMatch:
             meta = self._robot_meta[key]
             color = ((0.86, 0.16, 0.16, 1.0) if alliance == "red"
                      else (0.14, 0.36, 0.92, 1.0))
-            # 典型竞技 FTC：9–15 kg（规则上限 19 kg / 42 lb）；取 12.5 kg
-            cfg = replace(self.our_cfg, name=f"robot_{key}", mass_kg=12.5,
+            # goBILDA DECODE 麦轮 StarterBot：6125 g + REV Slim 电池 567 g
+            from biobuzz_sim.physics.robot_mass import STARTERBOT_READY_KG
+            ready_kg = float(STARTERBOT_READY_KG)
+            cfg = replace(self.our_cfg, name=f"robot_{key}", mass_kg=ready_kg,
                           max_speed_m_s=1.70, max_accel_m_s2=2.4, color=color)
             rob = MjRobot(key=key, alliance=alliance, body=bid, cfg=cfg,
                           start_xy=tuple(meta["start"]))
-            rob.mass = float(cfg.mass_kg)
+            # 以编译后子树质量为准（named 按规格拆分；fallback 亦对齐 ready）
+            try:
+                rob.mass = float(self.model.body_subtreemass[bid])
+            except Exception:
+                rob.mass = ready_kg
             for wi in range(4):
                 aid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR,
                                         f"m_{key}{wi}")
@@ -613,10 +689,11 @@ class MjMatch:
                                         f"m_{key}_launch{i}")
                 if aid >= 0:
                     rob.launch_act.append(aid)
-            aid_in = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR,
-                                       f"m_{key}_intake")
-            if aid_in >= 0:
-                rob.intake_act.append(aid_in)
+            for name in (f"m_{key}_intake", f"m_{key}_intake2"):
+                aid_in = mujoco.mj_name2id(
+                    self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, name)
+                if aid_in >= 0:
+                    rob.intake_act.append(aid_in)
             rob.launcher_body = mujoco.mj_name2id(
                 self.model, mujoco.mjtObj.mjOBJ_BODY, f"launcher_{key}")
             from biobuzz_sim.physics.robot_model import MOTOR_LAUNCH_RPM
@@ -624,9 +701,13 @@ class MjMatch:
             self.robots[key] = rob
 
     def _validate_spawns(self) -> None:
-        """出生点校验：落在障碍里就挪到最近空位，并保证两车不重叠。"""
-        if self.occ is None:
-            return
+        """出生点校验：保证两车不重叠；G304 贴墙点不得被导航膨胀墙内推。
+
+        OccupancyMap 把围墙按车半径膨胀，合法贴墙中心会落在 blocked 格上。
+        旧逻辑用 occ.free / nearest_free 会把车拽离围墙，破坏 G304.C 与 LEAVE。
+        """
+        from biobuzz_sim.match import rules as _rules
+
         used: List[Tuple[float, float]] = []
         offsets = [(0.0, 0.0), (0.85, 0.0), (-0.85, 0.0), (0.0, 0.85),
                    (0.0, -0.85), (0.55, 0.55), (0.55, -0.55),
@@ -634,18 +715,31 @@ class MjMatch:
         for key, rob in self.robots.items():
             qa = self._qpos_adr(rob.body)
             x0, y0 = float(self.data.qpos[qa]), float(self.data.qpos[qa + 1])
-            best = None
-            for dx, dy in offsets:
-                x, y = x0 + dx, y0 + dy
-                if not self.occ.free(x, y):
-                    continue
-                if any(math.hypot(x - ux, y - uy) < 0.85 for ux, uy in used):
-                    continue
-                best = (x, y)
-                break
-            if best is None:
-                nf = self.occ.nearest_free(x0, y0, max_r=2.0)
-                best = nf or (x0, y0)
+            alliance = rob.alliance
+            own_half = (x0 < 0.0) if alliance == "red" else (x0 > 0.0)
+            center_in_lz = _rules.in_rect(
+                x0, y0, _rules.LOADING_ZONE[alliance], 0.0)
+            clear_peers = all(
+                math.hypot(x0 - ux, y0 - uy) >= 0.85 for ux, uy in used)
+            # G304：贴墙 + 己方半场 + 中心不在 LZ + 不叠车 → 原位保留
+            if (own_half and clear_peers and not center_in_lz
+                    and _rules.robot_touching_wall((x0, y0))):
+                best = (x0, y0)
+            else:
+                best = None
+                for dx, dy in offsets:
+                    x, y = x0 + dx, y0 + dy
+                    if self.occ is not None and not self.occ.free(x, y):
+                        continue
+                    if any(math.hypot(x - ux, y - uy) < 0.85 for ux, uy in used):
+                        continue
+                    best = (x, y)
+                    break
+                if best is None and self.occ is not None:
+                    nf = self.occ.nearest_free(x0, y0, max_r=2.0)
+                    best = nf or (x0, y0)
+                elif best is None:
+                    best = (x0, y0)
             x, y = best
             self.data.qpos[qa] = x
             self.data.qpos[qa + 1] = y
@@ -718,20 +812,24 @@ class MjMatch:
                 z = flower_z_top - k * (ball_dia + gap)
                 specs.append(("POLLEN", (fxy[0], fxy[1], z), pr, pm))
         # GARDEN（2 处 × 4）：红色西北角、蓝色东南角（胶带实测）
+        # 10.3.1：成列，自靠近 ALLIANCE AREA 的角起，贴观众席/后围墙。
+        self._garden_idx = []
         for alliance in ("red", "blue"):
             x0, x1, y0, y1 = _rules.GARDEN[alliance]
-            y = 0.5 * (y0 + y1)
-            # 180° 对称（2026-12-02 修）：红方从西边（x0+0.09）往东摆，
-            # 蓝方必须从东边（x1−0.09）往西摆，否则蓝方的球整体偏内 0.2–0.4 m。
+            # 贴围墙球心：|y| = FIELD_HALF − r（仍落在 2 in 胶带带内）
+            y = math.copysign(_rules.FIELD_HALF_M - pr - 0.001, 0.5 * (y0 + y1))
+            # 180° 对称：红从西（近 ALLIANCE AREA）往东；蓝从东往西。
             if alliance == "red":
                 base = x0 + 0.09
                 step = 1.0
             else:
                 base = x1 - 0.09
                 step = -1.0
+            garden_z = -0.02 + pr + 0.001
             for k in range(4):
+                self._garden_idx.append(len(specs))
                 specs.append(("POLLEN", (base + k * step * (ball_dia + 0.005),
-                                         y, 0.08), pr, pm))
+                                         y, garden_z), pr, pm))
         # preload（4 台 × 4）：先在机器人上方生成，build 时标记为“已携带”
         for key, alliance, idx_ in (("A", "red", 0), ("B", "red", 1),
                                     ("C", "blue", 0), ("D", "blue", 1)):
@@ -771,11 +869,12 @@ class MjMatch:
                               (cx + lx, wy, hp.pivot_height_m + wz), nr, nm))
         # AREA nectar（每方 5）。180° 对称：红西南、蓝东北。
         # 之前蓝方也放在 y=-40 in（东南），是 180° 修正前的遗留坐标。
+        area_z = -0.02 + nr + 0.001
         for alliance, sign in (("red", -1), ("blue", +1)):
             area_y = -40 * INCH if alliance == "red" else +40 * INCH
             for k in range(5):
                 specs.append((f"NECTAR_{alliance}",
-                              (sign * 52 * INCH + (k - 2) * 0.09, area_y, 0.08),
+                              (sign * 52 * INCH + (k - 2) * 0.09, area_y, area_z),
                               nr, nm))
         return specs
 
@@ -901,6 +1000,114 @@ class MjMatch:
     # 只检测球心之间的距离，不依赖 contact 数组（mj_forward 不填充 contacts）。
     # 深度 < -2 mm 即失败，给出具体球对，方便定位。
     # -----------------------------------------------------------------
+    def _settle_loose_balls(self) -> None:
+        """开场静置：贴地高度、场内夹取、花筒/花园球钉住、清零速度。
+
+        花园/AREA 球若悬空会自由落体弹滚；花筒无碰撞壁，花粉必须运动学固定。
+        夹取上限按球半径（旧版 FIELD_HALF−0.12 会把花园球从 y=1.75 拽到 1.67，
+        直接踢出 GARDEN 胶带区，违反 10.3.1）。
+        """
+        from biobuzz_sim.match import rules as _rules
+
+        self._flower_pins.clear()
+        self._garden_pins.clear()
+        floor_z0 = -0.02
+        garden_bids = set()
+        for i in self._garden_idx:
+            bid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, f"ball{i}")
+            if bid >= 0:
+                garden_bids.add(int(bid))
+        for bid, rec in self.elements.items():
+            if rec.get("carried") or rec.get("disabled"):
+                continue
+            qa = self._qpos_adr(bid)
+            va = self._qvel_adr(bid)
+            rad = float(self._ball_radius(bid))
+            x = float(self.data.qpos[qa])
+            y = float(self.data.qpos[qa + 1])
+            z = float(self.data.qpos[qa + 2])
+            in_flower = any(
+                _rules.ball_in_flower_volume(x, y, z, fi, radius=rad)
+                for fi in range(len(_rules.FLOWER_OPENINGS)))
+            if in_flower:
+                # 钉在生成位；关碰撞，避免被墙/车碰飞
+                self.data.qvel[va:va + 6] = 0.0
+                self._flower_pins[bid] = self.data.qpos[qa:qa + 7].copy()
+                self.set_ball_active(bid, False)
+                continue
+            if bid in garden_bids:
+                # 10.3.1 贴墙成列：钉住至被吸取（同花筒库存，防弹滚出区）
+                self.data.qvel[va:va + 6] = 0.0
+                z = floor_z0 + rad + 0.001
+                self.data.qpos[qa + 2] = z
+                self.data.qpos[qa + 3:qa + 7] = [1.0, 0.0, 0.0, 0.0]
+                self._garden_pins[bid] = self.data.qpos[qa:qa + 7].copy()
+                self.set_ball_active(bid, False)
+                continue
+            # 场地球：贴地 + 按半径夹进场内（允许贴墙，不内缩 12 cm）
+            if z < 0.55:
+                lim = float(_rules.FIELD_HALF_M) - rad - 0.001
+                x = float(np.clip(x, -lim, lim))
+                y = float(np.clip(y, -lim, lim))
+                z = floor_z0 + rad + 0.001
+                self.data.qpos[qa] = x
+                self.data.qpos[qa + 1] = y
+                self.data.qpos[qa + 2] = z
+                self.data.qpos[qa + 3:qa + 7] = [1.0, 0.0, 0.0, 0.0]
+            self.data.qvel[va:va + 6] = 0.0
+        # 短静置：消残余接触冲量后再清速
+        for _ in range(12):
+            self._pin_flower_stock()
+            self._pin_garden_stock()
+            self._pin_all_carried()
+            mujoco.mj_step(self.model, self.data)
+            self._pin_flower_stock()
+            self._pin_garden_stock()
+            self._pin_all_carried()
+            for bid, rec in self.elements.items():
+                if rec.get("carried") or rec.get("disabled"):
+                    continue
+                if bid in self._flower_pins or bid in self._garden_pins:
+                    continue
+                va = self._qvel_adr(bid)
+                self.data.qvel[va:va + 6] = 0.0
+        # G304：静置 mj_step 会把贴墙车顶开；布置结束后钉回 start_xy
+        self._snap_robots_to_start()
+
+    def _snap_robots_to_start(self) -> None:
+        """把机器人钉回 G304 出生点（贴墙），清零速度。"""
+        for rob in self.robots.values():
+            qa = self._qpos_adr(rob.body)
+            va = self._qvel_adr(rob.body)
+            sx, sy = rob.start_xy
+            self.data.qpos[qa] = float(sx)
+            self.data.qpos[qa + 1] = float(sy)
+            self.data.qvel[va:va + 6] = 0.0
+
+    def _pin_garden_stock(self) -> None:
+        """把仍属开局花园布置的花粉钉回贴墙位。"""
+        for bid, pose in list(self._garden_pins.items()):
+            rec = self.elements.get(bid)
+            if rec is None or rec.get("carried") or rec.get("disabled"):
+                self._garden_pins.pop(bid, None)
+                continue
+            qa = self._qpos_adr(bid)
+            va = self._qvel_adr(bid)
+            self.data.qpos[qa:qa + 7] = pose
+            self.data.qvel[va:va + 6] = 0.0
+
+    def _pin_flower_stock(self) -> None:
+        """把仍留在花筒里的初始花粉钉回原位（无花壁时防自由落体）。"""
+        for bid, pose in list(self._flower_pins.items()):
+            rec = self.elements.get(bid)
+            if rec is None or rec.get("carried") or rec.get("disabled"):
+                self._flower_pins.pop(bid, None)
+                continue
+            qa = self._qpos_adr(bid)
+            va = self._qvel_adr(bid)
+            self.data.qpos[qa:qa + 7] = pose
+            self.data.qvel[va:va + 6] = 0.0
+
     def _check_initial_contacts(self) -> None:
         ball_ids = [bid for bid, rec in self.elements.items() if rec.get("initial")]
         worst = 0.0
@@ -972,11 +1179,10 @@ class MjMatch:
 
     def _stabilize_chassis(self, r: MjRobot, yaw: Optional[float] = None,
                            hard: bool = False) -> None:
-        """贴地稳定：近直立时钉高度；大倾角才软拉姿态。
+        """贴地稳定：近直立时钉高度并软拉回水平；抑制观赛时翘头/侧翻。
 
-        接触垫固连车架后，静止已稳；AI/wrench 驱动时椭圆锥摩擦仍会偶发
-        竖直冲量 → 垫离地 → 自由落体再砸地（抖/穿地）。近直立时直接钉
-        ``z=REST``，xy/偏航仍走物理。
+        接触垫/滚子偶发竖直冲量时，近直立直接钉 ``z=REST``；xy/偏航仍走物理。
+        named 滚子接触同样拉姿态——只靠摩擦时开环 AUTO 容易翘起来。
         """
         qa = self._qpos_adr(r.body)
         va = self._qvel_adr(r.body)
@@ -987,27 +1193,52 @@ class MjMatch:
         qw, qx, qy, qz = (float(self.data.qpos[qa + 3 + i]) for i in range(4))
         tilt = math.sqrt(qx * qx + qy * qy)
         z = float(self.data.qpos[qa + 2])
+        named = bool(getattr(self, "named_contact", False))
 
-        if hard or tilt < 0.04:
-            # 正常行驶/静止：钉在轮休息高度，清竖直速度
+        def _pull_upright(blend: float) -> None:
+            yaw_t = float(yaw) if yaw is not None else yaw_now
+            half = 0.5 * yaw_t
+            tw, tx, ty, tz = math.cos(half), 0.0, 0.0, math.sin(half)
+            nw = qw + blend * (tw - qw)
+            nx = qx + blend * (tx - qx)
+            ny = qy + blend * (ty - qy)
+            nz = qz + blend * (tz - qz)
+            nrm = math.sqrt(nw * nw + nx * nx + ny * ny + nz * nz) or 1.0
+            self.data.qpos[qa + 3] = nw / nrm
+            self.data.qpos[qa + 4] = nx / nrm
+            self.data.qpos[qa + 5] = ny / nrm
+            self.data.qpos[qa + 6] = nz / nrm
+
+        # 停车或指令静止：更硬地钉平，消残余俯仰
+        want_stop = (r.cmd_vx * r.cmd_vx + r.cmd_vy * r.cmd_vy
+                     + r.cmd_wz * r.cmd_wz) < 1e-6
+        if hard or want_stop:
+            self.data.qpos[qa + 2] = rest
+            self.data.qvel[va + 2] = 0.0
+            self.data.qvel[va + 3] *= 0.25
+            self.data.qvel[va + 4] *= 0.25
+            _pull_upright(1.0 if hard or tilt > 0.01 else 0.45)
+            return
+
+        if named:
+            # 滚子接触：仍钉高度 + 软拉平，避免 AUTO 加速时翘头
+            if z < rest - 0.02 or abs(z - rest) > 0.05 or tilt > 0.02:
+                self.data.qpos[qa + 2] = rest
+                self.data.qvel[va + 2] = 0.0
+            self.data.qvel[va + 3] *= 0.45
+            self.data.qvel[va + 4] *= 0.45
+            if tilt > 0.012:
+                _pull_upright(min(0.55, 0.15 + 4.0 * tilt))
+            return
+
+        if tilt < 0.04:
+            # 正常行驶：钉在轮休息高度，清竖直速度
             self.data.qpos[qa + 2] = rest
             self.data.qvel[va + 2] = 0.0
             self.data.qvel[va + 3] *= 0.5
             self.data.qvel[va + 4] *= 0.5
-            if hard or tilt > 0.008:
-                yaw_t = float(yaw) if yaw is not None else yaw_now
-                half = 0.5 * yaw_t
-                tw, tx, ty, tz = math.cos(half), 0.0, 0.0, math.sin(half)
-                blend = 1.0 if hard else min(0.35, 0.1 + 3.0 * tilt)
-                nw = qw + blend * (tw - qw)
-                nx = qx + blend * (tx - qx)
-                ny = qy + blend * (ty - qy)
-                nz = qz + blend * (tz - qz)
-                nrm = math.sqrt(nw * nw + nx * nx + ny * ny + nz * nz) or 1.0
-                self.data.qpos[qa + 3] = nw / nrm
-                self.data.qpos[qa + 4] = nx / nrm
-                self.data.qpos[qa + 5] = ny / nrm
-                self.data.qpos[qa + 6] = nz / nrm
+            if tilt > 0.008:
+                _pull_upright(min(0.35, 0.1 + 3.0 * tilt))
         else:
             # 大倾角：允许物理，只防穿地/飞天
             if z < rest - 0.05:
@@ -1017,6 +1248,8 @@ class MjMatch:
                 self.data.qvel[va + 2] *= 0.4
             self.data.qvel[va + 3] *= 0.7
             self.data.qvel[va + 4] *= 0.7
+            if tilt > 0.12:
+                _pull_upright(0.2)
 
     @staticmethod
     def mecanum_wheel_speeds(vx: float, vy: float, wz: float,
@@ -1058,6 +1291,23 @@ class MjMatch:
         vx = _clamp(vx, -self.DRV_V_MAX, self.DRV_V_MAX)
         vy = _clamp(vy, -self.DRV_V_MAX, self.DRV_V_MAX)
         wz = _clamp(wz, -self.DRV_W_MAX, self.DRV_W_MAX)
+        # 死区：吃掉轮功率噪声带来的侧移，开环直线不左右晃
+        if abs(vy) < 0.06:
+            vy = 0.0
+        yaw_now = self._yaw_from_qpos(r)
+        pure_trans = ((abs(vx) > 0.05 or abs(vy) > 0.05) and abs(wz) < 0.10)
+        pure_spin = abs(vx) < 0.05 and abs(vy) < 0.05 and abs(wz) > 0.08
+        if pure_trans:
+            if not r.hold_yaw_on:
+                r.hold_yaw = yaw_now
+                r.hold_yaw_on = True
+            err = (r.hold_yaw - yaw_now + math.pi) % (2.0 * math.pi) - math.pi
+            wz = _clamp(2.6 * err, -self.DRV_W_MAX, self.DRV_W_MAX)
+        else:
+            r.hold_yaw_on = False
+            if pure_spin:
+                vx = 0.0
+                vy = 0.0
         r.cmd_vx, r.cmd_vy, r.cmd_wz = vx, vy, wz
         r.drv_vx = self._approach(r.drv_vx, vx, dt,
                                   self.DRV_ACC_LIN, self.DRV_DEC_LIN)
@@ -1085,11 +1335,15 @@ class MjMatch:
         drive_vel = MOTOR_DRIVE_RPM * 2 * math.pi / 60.0
         for ai, sp in zip(r.actuators, spins):
             self.data.ctrl[ai] = _clamp(sp, -drive_vel, drive_vel)
+        # 命名装配：轮毂铰链 + 滚子自由转，力只来自接触，不再平面代偿
+        if getattr(self, "named_contact", False):
+            r.wrench_fx = r.wrench_fy = r.wrench_tz = 0.0
+            return
         # 接触垫固连车架（不跟轮转）→ 平面 vx/vy/wz 全靠 μN 限幅 wrench；
         # 轮铰只带动视觉旋转。禁止写 freejoint qvel。
         yaw = self._yaw_from_qpos(r)
         c, s = math.cos(yaw), math.sin(yaw)
-        mass = max(1.0, float(getattr(r, "mass", 12.0)) or 12.0)
+        mass = max(1.0, float(getattr(r, "mass", 6.692)) or 6.692)
         f_max = 2.2 * mass * 9.81
         va = self._qvel_adr(r.body)
         wx = float(self.data.qvel[va])
@@ -1126,12 +1380,14 @@ class MjMatch:
         except Exception:  # noqa: BLE001
             drive_vel = 32.7
         pw = [float(powers[i]) if i < len(powers) else 0.0 for i in range(4)]
-        # 功率直写 ctrl；再用 IK 估计更新 drv_* / 侧向轮胎力偶（与 _apply_mecanum 一致）
+        # 功率 → 机体系速度 → 与 AI 同一套 _apply_mecanum（含航向锁定）
         from biobuzz_sim.javaauto.runner import wheels_to_body
         vx, vy, wz = wheels_to_body(pw)
         self._apply_mecanum(r, vx, vy, wz, dt=dt)
-        for ai, p in zip(r.actuators, pw):
-            self.data.ctrl[ai] = _clamp(p, -1.0, 1.0) * drive_vel
+        # 直线航向锁定时保留 IK 轮速差；原地转/停车才直写功率，避免冲掉纠偏
+        if not r.hold_yaw_on:
+            for ai, p in zip(r.actuators, pw):
+                self.data.ctrl[ai] = _clamp(p, -1.0, 1.0) * drive_vel
 
     def _slide_field_bounds(self, r: MjRobot, x: float, y: float,
                             wx: float, wy: float, lim: float,
@@ -1413,6 +1669,8 @@ class MjMatch:
             if float(np.linalg.norm(bp - tp)) < 2e-3:
                 rec["carried"] = True
                 r.carried.append(bid)
+                self._flower_pins.pop(bid, None)
+                self._garden_pins.pop(bid, None)
                 self.set_ball_active(bid, False)
                 self.set_ball_visible(bid, True)
                 self._pin_carried_ball(r, bid, len(r.carried) - 1)
@@ -1564,14 +1822,18 @@ class MjMatch:
             self.data.xfrc_applied[bi, 1] += r.wrench_fy
             self.data.xfrc_applied[bi, 5] += r.wrench_tz
         self._update_flywheels(dt)
-        # 运动学携带：钉在车顶（步进前 + 步进后再钉，抵消重力积分）
+        # 运动学携带 / 花筒·花园库存：钉住（步进前 + 步进后再钉）
         self._pin_all_carried()
+        self._pin_flower_stock()
+        self._pin_garden_stock()
         # HIVE 翻转状态机：运动学动画（不参与物理）
         # 两个 HIVE 各自独立跑**同一套实现**（各自按自己格内球数触发）
         for alliance in ("red", "blue"):
             self._update_hive_tipping(alliance, dt)
         mujoco.mj_step(self.model, self.data)
         self._pin_all_carried()
+        self._pin_flower_stock()
+        self._pin_garden_stock()
         # 步进后：软直立；drv_* 保持为指令滤波（勿被实测速度盖掉）
         for r in self.robots.values():
             va = self._qvel_adr(r.body)
@@ -1760,6 +2022,76 @@ class MjMatch:
             out[alliance] = {"tips": self._tips[alliance], "cell_up_balls": in_cell,
                              "tip_points": self._tips[alliance] * 20}
         return out
+
+    def pose_snapshot(self) -> dict:
+        """只读位姿快照，供独立 OpenGL 呈现（不经 MuJoCo Renderer）。"""
+        robots = {}
+        for key, rob in self.robots.items():
+            bid = rob.body
+            pos = self.data.xpos[bid]
+            mat = self.data.xmat[bid].reshape(3, 3)
+            parts = {}
+            for wi in range(4):
+                wname = f"wheel_{key}{wi}"
+                wid = mujoco.mj_name2id(
+                    self.model, mujoco.mjtObj.mjOBJ_BODY, wname)
+                if wid >= 0:
+                    parts[wname] = {
+                        "pos": self.data.xpos[wid].copy(),
+                        "mat": self.data.xmat[wid].reshape(3, 3).copy(),
+                    }
+            for ii in range(2):
+                iname = f"intake_{key}{ii}_b"
+                iid = mujoco.mj_name2id(
+                    self.model, mujoco.mjtObj.mjOBJ_BODY, iname)
+                if iid >= 0:
+                    parts[iname] = {
+                        "pos": self.data.xpos[iid].copy(),
+                        "mat": self.data.xmat[iid].reshape(3, 3).copy(),
+                    }
+            lname = f"launcher_{key}"
+            lid = mujoco.mj_name2id(
+                self.model, mujoco.mjtObj.mjOBJ_BODY, lname)
+            if lid >= 0:
+                parts[lname] = {
+                    "pos": self.data.xpos[lid].copy(),
+                    "mat": self.data.xmat[lid].reshape(3, 3).copy(),
+                }
+            robots[key] = {
+                "alliance": rob.alliance,
+                "pos": pos.copy(),
+                "mat": mat.copy(),
+                "parts": parts,
+            }
+        balls = []
+        for bid, rec in self.elements.items():
+            if rec.get("disabled"):
+                continue
+            kind = str(rec.get("kind", "POLLEN"))
+            radius = float(self.cfg.element.pollen_radius_m)
+            if kind.startswith("NECTAR"):
+                radius = float(self.cfg.element.nectar_radius_m)
+            balls.append({
+                "pos": self.data.xpos[bid].copy(),
+                "kind": kind,
+                "radius": radius,
+                "carried": bool(rec.get("carried")),
+            })
+        for key, rob in self.robots.items():
+            robots[key]["carried"] = len(rob.carried)
+            robots[key]["key"] = key
+        hives = {}
+        for alliance in ("red", "blue"):
+            bid = self.hive_body.get(alliance)
+            if bid is None or bid < 0:
+                continue
+            hives[alliance] = {
+                "pos": self.data.xpos[bid].copy(),
+                "mat": self.data.xmat[bid].reshape(3, 3).copy(),
+                "angle": float(self.data.qpos[self.hive_joint_q[alliance]]),
+            }
+        return {"t": float(self.time), "robots": robots,
+                "balls": balls, "hives": hives}
 
     def close(self) -> None:
         if self.viewer is not None:
