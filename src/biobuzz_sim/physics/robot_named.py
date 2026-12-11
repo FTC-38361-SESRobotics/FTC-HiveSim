@@ -105,7 +105,7 @@ def _roller_pose(i: int, n: int, slant: float):
 
 
 def body_xml(key: str, name: str, x: float, y: float,
-             color, fmt, visual_lod: str = "full") -> str:
+             color, fmt, visual_lod: str = "full", yaw_deg: float = 0.0) -> str:
     man = load()
     if not man:
         raise RuntimeError("named assembly manifest missing")
@@ -130,8 +130,11 @@ def body_xml(key: str, name: str, x: float, y: float,
     bumper = (
         f'contype="16" conaffinity="16" group="3" mass="0" '
         f'friction="0.35 0.05 0.001" {_STRUCT_SOLREF}')
+    half = math.radians(float(yaw_deg)) * 0.5
+    qw, qz = math.cos(half), math.sin(half)
     lines = [
-        f'    <body name="{name}" pos="{f(x)} {f(y)} {f(spawn_z)}">',
+        f'    <body name="{name}" pos="{f(x)} {f(y)} {f(spawn_z)}" '
+        f'quat="{f(qw)} 0 0 {f(qz)}">',
         "      <freejoint/>",
         f'      <inertial pos="0 0 {f(ms.com_z_m)}" mass="{f(ms.chassis_kg)}" '
         f'diaginertia="{f(ms.ix)} {f(ms.iy)} {f(ms.iz)}"/>',

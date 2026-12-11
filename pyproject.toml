@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "biobuzz-sim"
-version = "0.8.7"
+version = "0.8.8"
 description = "BIOBUZZ HIVE simulator (unofficial)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -18,13 +18,14 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0"]
-present = ["PyOpenGL>=3.1", "pygame>=2.5"]
+# pygame-ce：提供 pygame API；Python 3.14 无尚无官方 pygame wheel
+present = ["PyOpenGL>=3.1", "pygame-ce>=2.5"]
 
 [project.scripts]
 biobuzz-sim = "biobuzz_sim.gui.sandbox:run_gui"
 biobuzz-match = "biobuzz_sim.gui.match_view:run_match_gui"
 biobuzz-center = "biobuzz_sim.gui.control_center:run_center_gui"
-biobuzz-ops = "biobuzz_sim.ops.dashboard:run_ops_dashboard"
+biobuzz-ops = "biobuzz_sim.ops.server:serve_ops"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
@@ -44,6 +45,7 @@ biobuzz_sim = [
     "assets/robots/gobilda_starterbot_mecanum/meshes/*",
     "assets/robots/gobilda_starterbot_mecanum/meshes/parts/*",
     "assets/robots/gobilda_starterbot_mecanum/docs/example-code/*",
+    "ops/static/*",
 ]
 
 [tool.pytest.ini_options]

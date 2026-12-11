@@ -9,7 +9,7 @@ FTC 2025-26 赛季 «BIOBUZZ» 的 HIVE 仿真程序（非官方）。
 > Java AUTO / 双车 / 整场接力：控制中心 `python run_center.py`，或看 [`docs/JAVA_AUTO.md`](docs/JAVA_AUTO.md)。  
 > 真车 OpMode（TeamCode / SDK 12）直接进模拟器：见 [`docs/JAVA_SHIM_SDK12.md`](docs/JAVA_SHIM_SDK12.md)。  
 > 观赛窗（HUD / 相机 / letterbox）：[`docs/VIEWER.md`](docs/VIEWER.md)。  
-> **本机运维大屏**（Tk·真 MuJoCo，非网页）：`python run_ops.py` · [`docs/OPS_DASHBOARD.md`](docs/OPS_DASHBOARD.md)。
+> **本机运维控制台**（网页壳 + MuJoCo Renderer 视口）：`python run_ops.py` · [`docs/OPS_DASHBOARD.md`](docs/OPS_DASHBOARD.md)。
 
 ## 这是什么
 
@@ -122,6 +122,10 @@ python run_auto.py examples/auto/red_2bot.json --seed 7 --full     # 整场
 - 详细规格、实测出来的坑和报告字段：见 [docs/AUTO_PROGRAMS.md](docs/AUTO_PROGRAMS.md)。
 
 ## 历史版本
+
+### v0.8.8
+
+- 网页运维控制台（MuJoCo Renderer 视口）、AUTO v2 双 TIP、花底槽花粉；见 [CHANGELOG.md](CHANGELOG.md)
 
 ### v0.8.7
 

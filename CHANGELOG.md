@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.8.8 — 2026-12-11
+
+### 网页运维控制台 + AUTO v2 + 花底槽花粉
+
+- **Ops 控制台**：`python run_ops.py` 默认打开现代网页壳；中间视口仍是降级路径的 MuJoCo Renderer（1280×720）。旧 Tk + OpenGL 观赛窗改为 `--tk`
+- **AUTO v2**：同联盟两车配合两次 TIP（北侧先翻、南侧补射、花园装填、PARK+LEAVE）；v1 计划保留
+- **花底槽**：开局 4 颗 POLLEN 卡在底部环槽内（G418 只许从底部取出）；StarterBot 无取粉斜板，常规吸口不能吸走槽里的球
+- **Present**：pygame 观赛窗补 GL 2.1 compatibility / WGL 绑回，避免 Tk 抢上下文后 `glMatrixMode` 1282 闪退（仅 `--tk`）
+
+### 验证
+- `tests/test_flower_slot.py` / `test_ball_settle` / `test_ball_visibility` / `test_field_setup_rules`：13 passed
+- 网页控制台：遥测、相机预设、Renderer 视口实测可用
+- 发布仓 pytest（不含 Java dual/full）：392 passed
+
 ## v0.8.7 — 2026-12-10
 
 ### 场地布置合规 + 底盘稳定 + 分步观赛 AUTO

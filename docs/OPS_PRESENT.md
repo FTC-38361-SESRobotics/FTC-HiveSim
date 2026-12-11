@@ -16,14 +16,29 @@ named 分零件装配进四车比赛后，MuJoCo 世界约有上千 mesh / 数�
 
 ## 怎么跑
 
+**默认 `python run_ops.py` 已改为网页控制台**，中间视口就是这条降级路径（MuJoCo Renderer 1280×720 → MJPEG）。pygame 观赛窗只在 `python run_ops.py --tk` 时尝试。
+
 ```bash
 cd local
-pip install -e ".[present]"   # pygame + PyOpenGL
-python run_ops.py
+python run_ops.py                 # 网页壳 + Renderer 视口
+pip install -e ".[present]"       # 仅 --tk 需要 pygame-ce + PyOpenGL
+python run_ops.py --tk            # 旧 Tk + 独立 OpenGL 观赛窗
 ```
 
-- 有 **pygame**：弹出「BIOBUZZ · 观赛大屏」；Tk 只做控制台。勿与 Tk 同进程使用 GLUT（Windows 会 `No valid context` 闪退）。
-- 无 pygame：自动降级 **MuJoCo Renderer → Tk canvas**（`visual_lod=ops`，分辨率 640×400）。
+- `--tk` 且有 **pygame / pygame-ce**：弹出「BIOBUZZ · 观赛大屏」；Tk 只做控制台。勿与 Tk 同进程使用 GLUT（Windows 会 `No valid context` 闪退）。
+- `--tk` 且无 pygame：自动降级 **MuJoCo Renderer → Tk canvas**（`visual_lod=ops`，缓冲 **1280×720**）。
+
+## 清晰度 / 实时性（实现要点）
+
+| 项 | 做法 |
+|---|---|
+| 分辨率 | 观赛窗跟显示器；降级 Renderer 用 720p |
+| HUD | 顶栏 / 侧栏 / 脚注三块小纹理上传，**禁止**每帧全屏 `glDrawPixels` |
+| 物理时钟 | **独立线程**按墙钟推进；画面线程只画最近快照。绘制再慢也不把比赛钟拖成慢动作 |
+| 网格 | 静态网格进显卡 VBO，不再每帧从 CPU 数组画 |
+| vsync | 观赛窗不锁垂直同步（本机 vsync 会掉到约 27fps）；Tk 循环按 60Hz 调度绘制 |
+
+**为何曾出现「CPU 很闲、比赛却慢」：** 四车 named 在 240 Hz 下约 **9 ms 才能推进 16 ms 仿真**，本可接近实时；若再按「每帧最多 N 步 / 14 ms 预算」砍物理，墙钟照走、仿真被掐，占用就很低、比赛变慢动作。正确做法是按墙钟 dt 算够，只对切窗卡顿做 50 ms 上限防雪崩。
 
 ## 观赛大屏操作
 
@@ -43,7 +58,7 @@ python run_ops.py
 
 ## 相关代码
 
-- `biobuzz_sim/present/` — OpenGL 观赛（显示列表 + 光照 + HUD）
-- `biobuzz_sim/ops/dashboard.py` — 接线与降级
-- `biobuzz_sim/ops/session.py` — `pose_snapshot()` 附带 HUD
+- `biobuzz_sim/present/` — OpenGL 观赛（显示列表 + 光照 + 紧凑 HUD 纹理）
+- `biobuzz_sim/ops/dashboard.py` — 接线、追帧封顶与降级
+- `biobuzz_sim/ops/session.py` — `pose_snapshot()` 附带 HUD；降级 `RENDER_W/H=1280×720`
 - `biobuzz_sim/physics/robot_named.py` — `visual_lod=ops|full`

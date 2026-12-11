@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>BIOBUZZ · 运维控制台</title>
+  <link rel="stylesheet" href="/ops.css"/>
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">BIOBUZZ <span>Presented by RTX</span></div>
+    <div class="phase-chip" id="phaseChip">—</div>
+    <div class="pill" id="clockPill">t=0.0 · rem=30</div>
+    <div class="pill" id="seedPill">seed 0</div>
+    <div class="spacer"></div>
+    <div class="pill" id="speedPill">×1</div>
+    <div class="conn ok" id="conn">连接中…</div>
+  </header>
+
+  <div class="main">
+    <aside class="rail">
+      <h3>仿真</h3>
+      <div class="btnrow">
+        <button type="button" id="btnPause">暂停</button>
+        <button type="button" id="btnRestart">重开</button>
+      </div>
+      <label class="field">seed
+        <input id="seedInput" type="number" value="0" min="0"/>
+      </label>
+
+      <h3>倍速</h3>
+      <input id="speed" type="range" min="0.25" max="4" step="0.25" value="1"/>
+
+      <h3>人手座位</h3>
+      <div class="btnrow seats" id="seats"></div>
+      <p class="hint">TELEOP：WASD / QE 主驾 · IJKL / UO 副驾<br/>Shift 吸球 · Ctrl 吐球 · Space 出手 · G AIM · P 暂停</p>
+
+      <h3>相机</h3>
+      <div class="btnrow cams" id="cams"></div>
+
+      <h3>叠加</h3>
+      <button type="button" id="btnAim">AIM MAP</button>
+
+      <h3>Java AUTO</h3>
+      <select id="javaWhich">
+        <option value="autoshoot">autoshoot</option>
+        <option value="pinpoint">pinpoint</option>
+        <option value="dual">dual</option>
+      </select>
+      <button type="button" id="btnJava">跑 Java → 26</button>
+      <pre class="hint" id="javaDetail"></pre>
+
+      <h3>验收</h3>
+      <select id="acceptKey">
+        <option value="all_auto">all_auto</option>
+        <option value="env">env</option>
+        <option value="cad_frame">cad_frame</option>
+        <option value="pytest_manual">pytest_manual</option>
+        <option value="pytest_physics">pytest_physics</option>
+        <option value="java_autoshoot">java_autoshoot</option>
+        <option value="java_pinpoint">java_pinpoint</option>
+        <option value="java_dual">java_dual</option>
+      </select>
+      <button type="button" id="btnAccept">跑验收项</button>
+    </aside>
+
+    <section class="viewport-wrap">
+      <div class="viewport-frame">
+        <img id="view" alt="MuJoCo 物理视口" draggable="false"/>
+        <div class="view-hit" id="hit"></div>
+        <div class="overlay-hud">
+          <div class="phase" id="hudPhase">—</div>
+          <div class="scoreline">
+            <span class="r" id="hudRed">0</span>
+            <span class="colon">:</span>
+            <span class="b" id="hudBlue">0</span>
+          </div>
+          <div class="meta" id="hudMeta"></div>
+        </div>
+        <div class="viewport-caption">MuJoCo Renderer · 物理视口</div>
+      </div>
+    </section>
+
+    <aside class="rail right">
+      <div class="score-big">
+        <div class="side r">
+          <div class="lab">RED</div>
+          <div class="n" id="scoreR">0</div>
+        </div>
+        <div class="colon">:</div>
+        <div class="side b">
+          <div class="lab">BLUE</div>
+          <div class="n" id="scoreB">0</div>
+        </div>
+      </div>
+      <div class="tip-lab" id="tipRLab">红 TIP 0%</div>
+      <div class="tipbar"><i id="tipRBar"></i></div>
+      <div class="tip-lab" id="tipBLab">蓝 TIP 0%</div>
+      <div class="tipbar blue"><i id="tipBBar"></i></div>
+
+      <h3>四车</h3>
+      <div class="robots" id="robots"></div>
+
+      <div class="fly" id="fly">飞轮 —</div>
+      <div class="aim" id="aim">对准 —</div>
+
+      <h3>事件</h3>
+      <div class="events" id="events"></div>
+    </aside>
+  </div>
+
+  <footer class="bottom">
+    <div class="charts">
+      <div class="chart-card">
+        <div class="title">比分差 R−B</div>
+        <canvas id="cDiff" height="56"></canvas>
+      </div>
+      <div class="chart-card">
+        <div class="title">红 TIP%</div>
+        <canvas id="cTip" height="56"></canvas>
+      </div>
+      <div class="chart-card">
+        <div class="title">A 车速 m/s</div>
+        <canvas id="cSpd" height="56"></canvas>
+      </div>
+    </div>
+    <div class="accept">
+      <div class="row" id="lamps"></div>
+      <pre id="acceptDetail"></pre>
+    </div>
+  </footer>
+</div>
+<script src="/ops.js"></script>
+</body>
+</html>

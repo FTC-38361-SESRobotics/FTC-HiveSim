@@ -74,6 +74,14 @@ FLOWER_BASES = ((0.59, 1.73), (1.73, -0.59), (-1.73, 0.59), (-0.59, -1.73))
 FLOWER_OPENINGS = FLOWER_BASES
 FLOWER_SCORING_Z = (0.30, 0.58)    # 上环与中环之间（CAD 环实测）
 FLOWER_RADIUS_M = 0.06             # 内腔半径（约 4 in 开口）
+# 手册 9.7 / Event Field Setup：底环贴地砖，孔径 ≈ 2.79 in，花粉卡在槽里；
+# 底部取出口 3.55 in 高 × 3.57 in 深，只有从这里才能取出 POLLEN。
+FLOWER_BOTTOM_HOLE_R = 0.03543     # 2.79 in / 2
+FLOWER_RING_H = 0.01016            # 0.4 in
+FLOWER_RETRIEVAL_H = 0.09017       # 3.55 in
+FLOWER_RETRIEVAL_D = 0.09068       # 3.57 in
+FLOWER_TOP_R = 0.0508              # 4 in / 2
+FLOWER_TOP_Z = 0.5461              # 21.5 in
 
 # 初始元素（10.3.1）
 POLLEN_TOTAL = 40
@@ -95,16 +103,39 @@ def robot_park(robot_xy: Tuple[float, float], alliance: str) -> bool:
     return in_rect(robot_xy[0], robot_xy[1], LOADING_ZONE[alliance], ROBOT_HALF_M)
 
 
-def robot_touching_wall(robot_xy: Tuple[float, float], tol: float = 0.02) -> bool:
-    """LEAVE 判定用：机器人是否还接触四面围墙（车身外沿）。"""
+def robot_touching_wall(robot_xy: Tuple[float, float], tol: float = 0.03) -> bool:
+    """车身外沿是否够到围墙内侧面。
+
+    内侧面在 |x| 或 |y| = FIELD_HALF − 4 cm。用规则半宽判断，
+    这样贴墙但不嵌入的出生点仍算接触，开出去之后才算 LEAVE。
+    """
+    inner = FIELD_HALF_M - 0.04
     x, y = robot_xy
-    lim = FIELD_HALF_M - ROBOT_HALF_M - tol
-    return abs(x) >= lim or abs(y) >= lim
+    return (abs(x) + ROBOT_HALF_M >= inner - tol
+            or abs(y) + ROBOT_HALF_M >= inner - tol)
 
 
 def ball_in_garden(x: float, y: float, alliance: str) -> bool:
     """GARDEN：球至少部分在区域内（球心按球半径外扩）。"""
     return in_rect(x, y, GARDEN[alliance], NECTAR_R)
+
+
+def flower_inward(flower_idx: int) -> Tuple[float, float]:
+    """花的场内法向：从底环指向场地，也是取出口方向。"""
+    ox, oy = FLOWER_OPENINGS[int(flower_idx)]
+    if abs(ox) >= abs(oy):
+        return (-1.0 if ox > 0.0 else 1.0, 0.0)
+    return (0.0, -1.0 if oy > 0.0 else 1.0)
+
+
+def ball_in_flower_well(x: float, y: float, z: float, flower_idx: int,
+                        radius: float = POLLEN_R) -> bool:
+    """整根花筒（地砖到顶口）。开局花粉堆在底环槽里，不在 scoring volume。"""
+    ox, oy = FLOWER_OPENINGS[int(flower_idx)]
+    if z + radius < -0.04 or z - radius > FLOWER_TOP_Z + 0.05:
+        return False
+    lim = FLOWER_TOP_R + 0.025 + radius
+    return (x - ox) ** 2 + (y - oy) ** 2 <= lim * lim
 
 
 def ball_in_flower_volume(x: float, y: float, z: float, flower_idx: int,

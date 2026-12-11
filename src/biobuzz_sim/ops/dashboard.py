@@ -84,8 +84,7 @@ class OpsDashboard:
         self.root.update_idletasks()
         self.session = MatchSession(seed=seed, prefer_gl_present=True)
         # 与 Tk 同进程禁止 GLUT（Windows 上会 No valid context / 闪退）
-        self.present = try_open_present(width=1440, height=900,
-                                        allow_glut=False)
+        self.present = try_open_present(allow_glut=False)
         if self.present is not None:
             self.session.enable_gl_present(True)
             self._status_mode = "OpenGL 观赛大屏 · MuJoCo 仅物理"
@@ -137,6 +136,7 @@ class OpsDashboard:
         self._bind_keys()
         self.root.bind("<Configure>", self._on_root_configure)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.session.start_realtime()
         self.root.after(16, self._loop)
 
     # ---------------------------------------------------------------- UI
@@ -504,9 +504,7 @@ class OpsDashboard:
         try:
             self._apply_manual()
             dragging = bool(self._drag["on"])
-            catch = 2 if dragging else max(
-                2, min(12, int(2 + float(self.session.speed) * 2)))
-            self.session.tick(max_catchup=catch)
+            # 物理在独立线程里按墙钟走；这里只取快照并画
 
             if self.present is not None:
                 try:

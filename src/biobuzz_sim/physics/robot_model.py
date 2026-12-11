@@ -421,6 +421,7 @@ def build_simple_robot(key: str, name: str, x: float, y: float,
                        fmt=lambda v: f"{v:.6g}",
                        color: Tuple[float, float, float, float] = (0.85, 0.15, 0.15, 1.0),
                        cad_mesh: bool = False,
+                       yaw_deg: float = 0.0,
                        ) -> RobotBuild:
     """goBILDA StarterBot Mecanum：结构碰撞 + 电机质量 + 接触滚子驱动。
 
@@ -454,7 +455,10 @@ def build_simple_robot(key: str, name: str, x: float, y: float,
     # 结构 geom 质量归零：整车惯量由 body inertial + 轮/飞轮子树承担，避免叠算
     rail_m = cross_m = motor_m = hub_m = batt_m = tower_m = 0.0
 
-    out = [f'    <body name="{name}" pos="{f(x)} {f(y)} {f(spawn_z)}">',
+    half = math.radians(float(yaw_deg)) * 0.5
+    qw, qz = math.cos(half), math.sin(half)
+    out = [f'    <body name="{name}" pos="{f(x)} {f(y)} {f(spawn_z)}" '
+           f'quat="{f(qw)} 0 0 {f(qz)}">',
            '      <freejoint/>',
            f'      <inertial pos="0 0 {f(ms.com_z_m)}" mass="{f(body_mass)}" '
            f'diaginertia="{f(ms.ix)} {f(ms.iy)} {f(ms.iz)}"/>']

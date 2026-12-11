@@ -343,8 +343,8 @@ class MatchRunner:
                    for a in ("red", "blue") for idx in (0, 1)):
                 continue
             # 花里的球不能从顶部捡（9.7 只允许从底部取 POLLEN）
-            if any(rules.ball_in_flower_volume(float(p[0]), float(p[1]),
-                                               float(p[2]), fi)
+            if any(rules.ball_in_flower_well(float(p[0]), float(p[1]),
+                                             float(p[2]), fi)
                    for fi in range(len(rules.FLOWER_BASES))):
                 continue
             balls.append(BallObs(bid, rec["kind"], float(p[0]), float(p[1])))

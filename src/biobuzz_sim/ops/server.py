@@ -1,6 +1,6 @@
-"""[已弃用] 实验性浏览器推流。正式入口是本机 Tk：`python run_ops.py`。
+"""BIOBUZZ 运维控制台：现代网页 + 中间 MuJoCo Renderer 视口。
 
-保留仅供对照；不要当作运维大屏主路径。
+    python run_ops.py
 """
 from __future__ import annotations
 
@@ -12,10 +12,19 @@ from pathlib import Path
 from typing import Optional, Set
 from urllib.parse import unquote, urlparse
 
+from biobuzz_sim.gui.camera import PRESET_LABELS, PRESET_ORDER
 from biobuzz_sim.ops import wsutil
 from biobuzz_sim.ops.session import MatchSession
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+STATIC_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+}
 
 
 class OpsServer:
@@ -23,9 +32,11 @@ class OpsServer:
                  seed: int = 0):
         self.host = host
         self.port = int(port)
-        self.session = MatchSession(seed=seed)
+        self.session = MatchSession(seed=seed, prefer_gl_present=False)
         self.clients: Set[asyncio.StreamWriter] = set()
+        self.mjpeg: Set[asyncio.StreamWriter] = set()
         self._broadcast_lock = asyncio.Lock()
+        self._jpeg = b""
 
     async def handle(self, reader: asyncio.StreamReader,
                      writer: asyncio.StreamWriter) -> None:
@@ -61,6 +72,15 @@ class OpsServer:
     async def _http(self, writer: asyncio.StreamWriter,
                     method: str, path: str) -> None:
         path = unquote(urlparse(path).path or "/")
+        if path in ("/stream", "/stream.mjpg"):
+            await self._mjpeg(writer)
+            return
+        if path in ("/frame.jpg", "/frame.jpeg"):
+            jpeg = self._jpeg or self.session.render_jpeg()
+            if jpeg:
+                self._jpeg = jpeg
+            await self._send(writer, 200, jpeg or b"", "image/jpeg")
+            return
         if path == "/":
             path = "/ops.html"
         # security: only static
@@ -76,7 +96,8 @@ class OpsServer:
             await self._send(writer, 404, b"not found", "text/plain")
             return
         data = fp.read_bytes()
-        ctype = mimetypes.guess_type(str(fp))[0] or "application/octet-stream"
+        ctype = STATIC_TYPES.get(fp.suffix.lower()) or (
+            mimetypes.guess_type(str(fp))[0] or "application/octet-stream")
         await self._send(writer, 200, data, ctype)
 
     async def _send(self, writer: asyncio.StreamWriter, code: int,
@@ -114,9 +135,8 @@ class OpsServer:
         # hello
         await self._send_json(writer, {
             "type": "hello",
-            "presets": list(__import__(
-                "biobuzz_sim.gui.camera", fromlist=["PRESET_ORDER"]
-            ).PRESET_ORDER),
+            "presets": list(PRESET_ORDER),
+            "labels": dict(PRESET_LABELS),
             "seats": ["off", "red_a", "blue_c", "red_ab"],
         })
         await self._send_json(writer, self.session.telemetry())
@@ -182,12 +202,15 @@ class OpsServer:
                 s.orbit_drag(float(msg.get("dx", 0)), float(msg.get("dy", 0)))
             elif typ == "zoom":
                 s.zoom(float(msg.get("factor", 1.0)))
-            elif typ == "manual_axes":
-                s.set_manual_axes(
+            elif typ in ("manual_axes", "manual_drive"):
+                s.apply_manual_drive(
                     str(msg.get("key", "A")),
                     float(msg.get("vx", 0)),
                     float(msg.get("vy", 0)),
                     float(msg.get("wz", 0)),
+                    intake=bool(msg.get("intake", False)),
+                    shoot=bool(msg.get("shoot", False)),
+                    outtake=bool(msg.get("outtake", False)),
                 )
             elif typ == "manual_batch":
                 for row in msg.get("axes") or []:
@@ -205,6 +228,12 @@ class OpsServer:
                 pass
         except Exception:  # noqa: BLE001
             traceback.print_exc()
+        if typ not in ("manual_axes", "manual_drive", "manual_batch",
+                       "orbit", "zoom", "ping"):
+            try:
+                await self.broadcast(self.session.telemetry())
+            except Exception:  # noqa: BLE001
+                pass
 
     async def _send_json(self, writer: asyncio.StreamWriter,
                          obj: dict) -> None:
@@ -229,32 +258,95 @@ class OpsServer:
         for w in dead:
             self.clients.discard(w)
 
+    async def _mjpeg(self, writer: asyncio.StreamWriter) -> None:
+        hdr = (
+            "HTTP/1.1 200 OK\r\n"
+            "Cache-Control: no-cache, no-store, must-revalidate\r\n"
+            "Pragma: no-cache\r\n"
+            "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n"
+            "\r\n"
+        ).encode("ascii")
+        try:
+            writer.write(hdr)
+            await writer.drain()
+        except Exception:  # noqa: BLE001
+            try:
+                writer.close()
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        self.mjpeg.add(writer)
+        if self._jpeg:
+            try:
+                writer.write(self._mjpeg_chunk(self._jpeg))
+                await writer.drain()
+            except Exception:  # noqa: BLE001
+                self.mjpeg.discard(writer)
+                try:
+                    writer.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                return
+        try:
+            while writer in self.mjpeg:
+                await asyncio.sleep(1.0)
+        finally:
+            self.mjpeg.discard(writer)
+            try:
+                writer.close()
+                await writer.wait_closed()
+            except Exception:  # noqa: BLE001
+                pass
+
+    @staticmethod
+    def _mjpeg_chunk(jpeg: bytes) -> bytes:
+        return (
+            b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+            + str(len(jpeg)).encode("ascii")
+            + b"\r\n\r\n" + jpeg + b"\r\n"
+        )
+
+    async def _push_mjpeg(self, jpeg: bytes) -> None:
+        if not jpeg or not self.mjpeg:
+            return
+        chunk = self._mjpeg_chunk(jpeg)
+        dead = []
+        for w in list(self.mjpeg):
+            try:
+                w.write(chunk)
+                await w.drain()
+            except Exception:  # noqa: BLE001
+                dead.append(w)
+        for w in dead:
+            self.mjpeg.discard(w)
+            try:
+                w.close()
+            except Exception:  # noqa: BLE001
+                pass
+
     async def loop_sim(self) -> None:
-        """仿真步进 + 推流。"""
+        """物理在实时线程里跑；这里只渲 MuJoCo 视口并推遥测。"""
+        self.session.start_realtime()
         tele_i = 0
         while True:
             try:
-                # physics on thread? MuJoCo usually OK on asyncio loop if we
-                # don't block too long — run in executor for tick+render
-                await asyncio.get_event_loop().run_in_executor(
-                    None, self.session.tick)
-                if self.clients:
-                    frame = await asyncio.get_event_loop().run_in_executor(
-                        None, self.session.frame_message)
-                    await self.broadcast(frame)
-                    tele_i += 1
-                    if tele_i % 2 == 0:  # ~10 Hz if loop ~20 Hz
-                        tele = await asyncio.get_event_loop().run_in_executor(
-                            None, self.session.telemetry)
-                        await self.broadcast(tele)
+                jpeg = self.session.render_jpeg()
+                if jpeg:
+                    self._jpeg = jpeg
+                    await self._push_mjpeg(jpeg)
+                tele_i += 1
+                if self.clients and tele_i % 2 == 0:
+                    tele = self.session.telemetry()
+                    await self.broadcast(tele)
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
-            await asyncio.sleep(0.05)  # ~20 Hz
+            await asyncio.sleep(0.04)
 
     async def start(self) -> None:
         server = await asyncio.start_server(
             self.handle, self.host, self.port)
-        print(f"[ops] http://{self.host}:{self.port}/  (WS /ws)")
+        print(f"[ops] 控制台  http://{self.host}:{self.port}/")
+        print("[ops] 中间视口 = MuJoCo Renderer（ops LOD）", flush=True)
         async with server:
             await asyncio.gather(server.serve_forever(), self.loop_sim())
 
@@ -271,6 +363,7 @@ def serve_ops(host: str = "127.0.0.1", port: int = 8765,
             webbrowser.open(f"http://{host}:{port}/")
 
         threading.Thread(target=_open, daemon=True).start()
+    print("[ops] 加载比赛世界（MuJoCo Renderer 视口）…", flush=True)
     ops = OpsServer(host=host, port=port, seed=seed)
     try:
         asyncio.run(ops.start())

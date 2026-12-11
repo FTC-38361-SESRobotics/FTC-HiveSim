@@ -1,5 +1,5 @@
-"""本机运维大屏：真 MuJoCo 视口 + 遥测（Tk，非网页）。"""
+"""运维控制台：网页壳 + 中间 MuJoCo Renderer 视口。"""
 
-from .dashboard import run_ops_dashboard
+from .server import serve_ops
 
-__all__ = ["run_ops_dashboard"]
+__all__ = ["serve_ops"]

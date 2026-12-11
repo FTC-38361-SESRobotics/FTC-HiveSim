@@ -175,9 +175,11 @@ class RobotExecutor:
                             vy=float(getattr(self.action, "vy", 0.0)),
                             wz=float(getattr(self.action, "wz", 0.0)))
         if action.kind != self.action.kind or action.target != self.action.target \
-                or action.ball != self.action.ball:
+                or action.ball != self.action.ball \
+                or action.direct != self.action.direct:
             self.path = []
             self.goal = None
+            self.recover_t = 0.0
         self.action = action
 
     def update(self, dt: float) -> None:
@@ -200,6 +202,33 @@ class RobotExecutor:
                 a = Action("drive", vx=0.0, vy=0.0, wz=0.0)
                 self.action = a
             w._apply_mecanum(r, float(a.vx), float(a.vy), float(a.wz), dt=dt)
+            return
+
+        # AUTO 直线：只许原地转向，对准后只许前进，禁止侧移/倒车/A*
+        if a.direct and a.kind == "goto" and a.target is not None:
+            self._drive_direct(a.target, dt)
+            return
+        if a.direct and a.kind == "shoot":
+            err = self._aim_error()
+            sol = self.compute_turret()
+            # 这个位置已经能进格：只转向、发射，不要再往站位上挤
+            if float(sol.get("ok", 0.0)) > 0.5:
+                self._stop(turn=err, dt=dt)
+                if abs(err) < math.radians(AI_FIRE_AIM_DEG):
+                    self._maybe_fire()
+                return
+            if a.target is not None:
+                pos = self.world.data.xpos[self.robot.body]
+                if math.hypot(float(pos[0]) - a.target[0],
+                              float(pos[1]) - a.target[1]) > 0.28:
+                    self._drive_direct(a.target, dt)
+                    return
+            self._stop(turn=err, dt=dt)
+            return
+        if a.kind == "idle" or (a.direct and a.kind not in ("goto", "shoot")):
+            self.path = []
+            self.goal = None
+            self._stop()
             return
 
         # 投篮：能进格且大致对准就出手；否则一直开到站位，不在半路停住空转
@@ -315,8 +344,9 @@ class RobotExecutor:
             if rec.get("no_pick_until", 0.0) > w.time:
                 continue
             bp = w.data.xpos[bid]
-            if any(rules.ball_in_flower_volume(float(bp[0]), float(bp[1]),
-                                               float(bp[2]), fi)
+            if any(rules.ball_in_flower_well(float(bp[0]), float(bp[1]),
+                                             float(bp[2]), fi,
+                                             radius=rules.POLLEN_R)
                    for fi in range(len(rules.FLOWER_BASES))):
                 continue
             bx, by = self._intake_body_xy(bp[:2])
@@ -603,6 +633,36 @@ class RobotExecutor:
         y = _clamp(target[1], -lim, lim)
         nf = self.world.occ.nearest_free(x, y, max_r=1.2)
         return (float(nf[0]), float(nf[1])) if nf is not None else (x, y)
+
+    def _drive_direct(self, target: Tuple[float, float], dt: float) -> None:
+        """先把车头转到目标方向，再只沿车头前进。
+
+        命名麦轮的侧移几乎不往北走（实测 vy=+1 只产生 -y），
+        边转边给前进量会把车沿 +x 送进西北立柱。所以误差大于约 20° 时不平移。
+        """
+        w, r = self.world, self.robot
+        self.path = []
+        self.goal = None
+        self.recover_t = 0.0
+        self.stuck_t = 0.0
+        pos = w.data.xpos[r.body]
+        yaw = w._yaw_from_qpos(r)
+        dx = float(target[0]) - float(pos[0])
+        dy = float(target[1]) - float(pos[1])
+        if self.alliance == "red" and float(pos[0]) > -0.08 and dx > 0.0:
+            dx = 0.0
+        elif self.alliance == "blue" and float(pos[0]) < 0.08 and dx < 0.0:
+            dx = 0.0
+        dist = math.hypot(dx, dy)
+        if dist <= 0.16:
+            self._stop()
+            return
+        heading = math.atan2(dy, dx)
+        err = (heading - yaw + math.pi) % (2 * math.pi) - math.pi
+        if abs(err) > 0.35:
+            w._apply_mecanum(r, 0.0, 0.0, _clamp(1.4 * err, -1.2, 1.2), dt=dt)
+            return
+        w._apply_mecanum(r, 1.15, 0.0, _clamp(1.2 * err, -0.45, 0.45), dt=dt)
 
     def _drive_to(self, target: Tuple[float, float], dt: float) -> None:
         w, r = self.world, self.robot

@@ -21,6 +21,8 @@ class Action:
     vx: float = 0.0
     vy: float = 0.0
     wz: float = 0.0
+    # AUTO：直线开到点 / 原地做事。禁止 A*、侧移、倒车和中途改目标。
+    direct: bool = False
 
     def __post_init__(self):
         if self.kind not in KINDS:

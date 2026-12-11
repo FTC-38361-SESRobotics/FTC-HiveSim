@@ -38,18 +38,72 @@ WALL_HEIGHT_M = 0.2946
 WALL_THICK_M = 0.02
 
 # HIVE 几何（与 PyBullet 版一致）
-# G304.C：必须接触围墙。车半宽 0.2286 m → 西/东墙中心 |x|≈61.5 in。
-# G304.E：不得进入 LOADING ZONE。红 LZ y∈[-1.184,-0.607]；
-#   A 在 LZ 北侧 (y≈-12 in)，B 在 LZ 南侧 (y≈-58 in)，蓝对称。
-# 180° 旋转对称：红贴西墙，蓝贴东墙。
+# G304.C：贴西/东墙，但车心必须在墙内侧面之外。
+# 墙内侧面 |x|=1.75 m；named 保险杠外沿 0.220 m。61.5 in 会嵌入墙约 3 cm。
 ROBOT_START_IN = {
-    "red": [(-61.5, -12.0), (-61.5, -58.0)],
-    "blue": [(61.5, 12.0), (61.5, 58.0)],
+    "red": [(-59.8, -12.0), (-59.8, -58.0)],
+    "blue": [(59.8, 12.0), (59.8, 58.0)],
 }
 
 
 def _f(v: float) -> str:
     return f"{float(v):.6g}"
+
+
+def _flower_slot_xml() -> str:
+    """手册 9.7 底环槽 + 取出口：不可见碰撞，花粉卡在孔里，只能从场内侧底部取出。"""
+    from biobuzz_sim.match import rules as R
+    lines: List[str] = []
+    t = 0.012
+    inner = float(R.FLOWER_BOTTOM_HOLE_R) + 0.002
+    outer = inner + 0.028
+    rm = 0.5 * (inner + outer)
+    thick = 0.5 * (outer - inner)
+    hz_ring = 0.5 * float(R.FLOWER_RING_H)
+    z_ring = -0.02 + hz_ring + 0.001
+    z_floor = -0.02
+    z_ret = z_floor + float(R.FLOWER_RETRIEVAL_H)
+    z_top = float(R.FLOWER_TOP_Z)
+    well_h = 0.5 * (z_top - z_ret)
+    well_z = 0.5 * (z_ret + z_top)
+    hx = float(R.FLOWER_TOP_R) + 0.008
+    nseg = 16
+    col = ('rgba="0 0 0 0" group="3" friction="0.7" '
+           'contype="8" conaffinity="4"')
+    for fi, (cx, cy) in enumerate(R.FLOWER_OPENINGS):
+        ix, iy = R.flower_inward(fi)
+        for i in range(nseg):
+            ang = 2.0 * math.pi * i / nseg
+            c, s = math.cos(ang), math.sin(ang)
+            px, py = cx + rm * c, cy + rm * s
+            arc = rm * math.pi / nseg + 0.002
+            lines.append(
+                f'    <geom name="flower_ring_{fi}_{i}" type="box" '
+                f'pos="{_f(px)} {_f(py)} {_f(z_ring)}" '
+                f'size="{_f(thick)} {_f(arc)} {_f(hz_ring)}" '
+                f'euler="0 0 {_f(ang)}" {col}/>')
+        # 三面竖壁 + 场内侧从取出口顶到花顶（下面留 3.55 in 取粉口）
+        faces = ((-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0))
+        for si, (nx, ny) in enumerate(faces):
+            field_face = (nx * ix + ny * iy) > 0.7
+            px = cx + nx * (hx + t)
+            py = cy + ny * (hx + t)
+            sx = t if abs(nx) > 0.5 else hx + t
+            sy = t if abs(ny) > 0.5 else hx + t
+            if field_face:
+                lines.append(
+                    f'    <geom name="flower_well_{fi}_{si}" type="box" '
+                    f'pos="{_f(px)} {_f(py)} {_f(well_z)}" '
+                    f'size="{_f(sx)} {_f(sy)} {_f(well_h)}" {col}/>')
+            else:
+                z0, z1 = z_floor + 0.004, z_top
+                hz = 0.5 * (z1 - z0)
+                zc = 0.5 * (z0 + z1)
+                lines.append(
+                    f'    <geom name="flower_well_{fi}_{si}" type="box" '
+                    f'pos="{_f(px)} {_f(py)} {_f(zc)}" '
+                    f'size="{_f(sx)} {_f(sy)} {_f(hz)}" {col}/>')
+    return "\n".join(lines)
 
 
 def _clamp(v: float, lo: float, hi: float) -> float:
@@ -144,6 +198,7 @@ class MjMatch:
         # 花园初始花粉（10.3.1 贴围墙成列）：settle/短步后钉回，避免被夹出场区
         self._garden_pins: Dict[int, np.ndarray] = {}
         self._garden_idx: List[int] = []
+        self._flower_idx: List[int] = []
         self.robots: Dict[str, MjRobot] = {}
         self.hive_body: Dict[str, int] = {}
         self.hive_joint_q: Dict[str, int] = {}
@@ -270,10 +325,17 @@ class MjMatch:
                         continue
                     px, py, pz = e["pos"]
                     hx, hy, hz = e["half"]
+                    # 花的 CAD 体素太粗，会把底环孔填死把球挤出去。
+                    # 球由 `_flower_slot_xml` 的底环槽挡住；体素只挡车（不挡球）。
+                    if e.get("cat") == "flowers":
+                        ct, ca = "24", "18"
+                    else:
+                        ct, ca = "8", "22"
                     parts.append(
                         f'    <geom type="box" pos="{_f(px)} {_f(py)} {_f(pz)}" '
                         f'size="{_f(hx)} {_f(hy)} {_f(hz)}" '
-                        'friction="0.6" rgba="0 0 0 0" group="3" contype="8" conaffinity="22"/>'
+                        f'friction="0.6" rgba="0 0 0 0" group="3" '
+                        f'contype="{ct}" conaffinity="{ca}"/>'
                     )
             elif opath.is_file():
                 for e in json.loads(opath.read_text(encoding="utf-8")):
@@ -300,6 +362,8 @@ class MjMatch:
                     'friction="0.7" rgba="0 0 0 0" group="3" '
                     'contype="8" conaffinity="22"/>'
                 )
+
+        parts.append(_flower_slot_xml())
 
         # HIVE
         # 铰链轴必须穿过 HIVE 支架的连接凸台、并落在架子支架的销孔里。
@@ -602,14 +666,16 @@ class MjMatch:
             x_in, y_in = ROBOT_START_IN[alliance][idx]
             color = ((0.86, 0.16, 0.16, 1.0) if alliance == "red"
                      else (0.14, 0.36, 0.92, 1.0))
+            yaw = 0.0 if alliance == "red" else 180.0
             if use_named:
                 out.append(body_xml(
                     key, f"robot_{key}", x_in * INCH, y_in * INCH, color, _f,
-                    visual_lod="ops"))
+                    visual_lod="ops", yaw_deg=yaw))
             else:
                 rb = build_simple_robot(
                     key, f"robot_{key}", x_in * INCH, y_in * INCH,
-                    fmt=_f, color=color, cad_mesh=bool(self.visuals))
+                    fmt=_f, color=color, cad_mesh=bool(self.visuals),
+                    yaw_deg=yaw)
                 out.append(rb.xml)
             self._robot_meta[key] = {"alliance": alliance,
                                      "start": (x_in * INCH, y_in * INCH)}
@@ -799,18 +865,22 @@ class MjMatch:
         """初始 56 个元素：16 花内 + 8 GARDEN + 16 preload + 6 CELL nectar + 10 AREA nectar。"""
         cfg = self.cfg
         specs = []
-        # 花内 pollen（4 基花 × 4）：位置取 CAD 实测 (0.6,1.7)/(1.7,-0.6)/(-1.7,0.6)/(-0.6,-1.7)
-        # 花筒内腔 4×4 in，塞不下 4 个直径 71 mm 的球并排；改为沿 z 堆叠，球间距 ≥ 直径，
-        # 避免原来 "4 个球圆周半径 30 mm 互相重叠 28.7 mm" 的开局穿模。
-        # 花/花园坐标与 match/rules.py 同一份（来自 CAD 胶带/花环实测）
+        # 花内 pollen（4 基花 × 4）：手册场务布置——最底一颗坐在底环孔里的地砖上，
+        # 上面三颗叠上去，允许轻微之字形。坐标与 match/rules.py 同一份。
         from biobuzz_sim.match import rules as _rules
-        flower_z_top = float(cfg.flower.opening_height_m) - pr   # 球顶齐花口
         ball_dia = 2.0 * pr
-        gap = 0.005
-        for fxy in _rules.FLOWER_OPENINGS:
+        gap = 0.010
+        self._flower_idx = []
+        for fi, fxy in enumerate(_rules.FLOWER_OPENINGS):
+            ix, iy = _rules.flower_inward(fi)
+            px, py = -iy, ix
             for k in range(4):
-                z = flower_z_top - k * (ball_dia + gap)
-                specs.append(("POLLEN", (fxy[0], fxy[1], z), pr, pm))
+                zig = 0.002 * (1.0 if k % 2 == 0 else -1.0)
+                z = -0.02 + pr + 0.001 + k * (ball_dia + gap)
+                self._flower_idx.append(len(specs))
+                specs.append(("POLLEN",
+                              (fxy[0] + zig * px, fxy[1] + zig * py, z),
+                              pr, pm))
         # GARDEN（2 处 × 4）：红色西北角、蓝色东南角（胶带实测）
         # 10.3.1：成列，自靠近 ALLIANCE AREA 的角起，贴观众席/后围墙。
         self._garden_idx = []
@@ -1001,9 +1071,9 @@ class MjMatch:
     # 深度 < -2 mm 即失败，给出具体球对，方便定位。
     # -----------------------------------------------------------------
     def _settle_loose_balls(self) -> None:
-        """开场静置：贴地高度、场内夹取、花筒/花园球钉住、清零速度。
+        """开场静置：贴地高度、场内夹取、花园球钉住、清零速度。
 
-        花园/AREA 球若悬空会自由落体弹滚；花筒无碰撞壁，花粉必须运动学固定。
+        花内花粉由底环槽物理卡住，不再运动学钉死。
         夹取上限按球半径（旧版 FIELD_HALF−0.12 会把花园球从 y=1.75 拽到 1.67，
         直接踢出 GARDEN 胶带区，违反 10.3.1）。
         """
@@ -1017,6 +1087,11 @@ class MjMatch:
             bid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, f"ball{i}")
             if bid >= 0:
                 garden_bids.add(int(bid))
+        flower_bids = set()
+        for i in getattr(self, "_flower_idx", []):
+            bid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, f"ball{i}")
+            if bid >= 0:
+                flower_bids.add(int(bid))
         for bid, rec in self.elements.items():
             if rec.get("carried") or rec.get("disabled"):
                 continue
@@ -1026,14 +1101,8 @@ class MjMatch:
             x = float(self.data.qpos[qa])
             y = float(self.data.qpos[qa + 1])
             z = float(self.data.qpos[qa + 2])
-            in_flower = any(
-                _rules.ball_in_flower_volume(x, y, z, fi, radius=rad)
-                for fi in range(len(_rules.FLOWER_OPENINGS)))
-            if in_flower:
-                # 钉在生成位；关碰撞，避免被墙/车碰飞
+            if bid in flower_bids:
                 self.data.qvel[va:va + 6] = 0.0
-                self._flower_pins[bid] = self.data.qpos[qa:qa + 7].copy()
-                self.set_ball_active(bid, False)
                 continue
             if bid in garden_bids:
                 # 10.3.1 贴墙成列：钉住至被吸取（同花筒库存，防弹滚出区）
@@ -1068,6 +1137,10 @@ class MjMatch:
                 if rec.get("carried") or rec.get("disabled"):
                     continue
                 if bid in self._flower_pins or bid in self._garden_pins:
+                    continue
+                if bid in flower_bids:
+                    va = self._qvel_adr(bid)
+                    self.data.qvel[va:va + 6] *= 0.4
                     continue
                 va = self._qvel_adr(bid)
                 self.data.qvel[va:va + 6] = 0.0
@@ -1109,12 +1182,23 @@ class MjMatch:
             self.data.qvel[va:va + 6] = 0.0
 
     def _check_initial_contacts(self) -> None:
+        from biobuzz_sim.match import rules as _rules
         ball_ids = [bid for bid, rec in self.elements.items() if rec.get("initial")]
+        well = {}
+        for bid in ball_ids:
+            p = self.data.xpos[bid]
+            well[bid] = next(
+                (fi for fi in range(len(_rules.FLOWER_OPENINGS))
+                 if _rules.ball_in_flower_well(float(p[0]), float(p[1]),
+                                               float(p[2]), fi)),
+                None)
         worst = 0.0
         worst_pair = None
         for i in range(len(ball_ids)):
             for j in range(i + 1, len(ball_ids)):
                 a, b = ball_ids[i], ball_ids[j]
+                if well[a] is not None and well[a] == well[b]:
+                    continue
                 pa = self.data.xpos[a].copy()
                 pb = self.data.xpos[b].copy()
                 d = float(np.linalg.norm(pa - pb))

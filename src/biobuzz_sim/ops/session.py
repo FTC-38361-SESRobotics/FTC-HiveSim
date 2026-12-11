@@ -22,8 +22,9 @@ from biobuzz_sim.ops.telemetry import build_telemetry
 
 ROOT = Path(__file__).resolve().parents[3]
 # 降级路径分辨率（独立 OpenGL 观赛时不建 Renderer）
-RENDER_W, RENDER_H = 640, 400
-JPEG_QUALITY = 70
+# 640×400 在大屏上会被严重拉伸发糊；720p 在集显上仍可接受
+RENDER_W, RENDER_H = 1280, 720
+JPEG_QUALITY = 72
 
 
 class MatchSession:
@@ -45,7 +46,13 @@ class MatchSession:
         self._axes: Dict[str, Tuple[float, float, float]] = {}
         self._lock = threading.RLock()
         self._wall0 = time.perf_counter()
+        self._last_wall = self._wall0
         self._sim_anchor = 0.0
+        self._clock_run = False
+        self._clock_thread: Optional[threading.Thread] = None
+        self._snap_lock = threading.Lock()
+        self._published: Optional[dict] = None
+        self._pub_t = 0.0
         self.runner: Optional[MatchRunner] = None
         self.renderer = None
         self.orbit = OrbitCam("overview")
@@ -53,11 +60,14 @@ class MatchSession:
         self._last_jpeg = b""
         self._frame_i = 0
         self.prefer_gl_present = bool(prefer_gl_present)
-        self.use_gl_present = False
+        # 先按观赛窗路径建，避免先建 MuJoCo Renderer 抢走 OpenGL 上下文
+        self.use_gl_present = bool(prefer_gl_present)
         self.rebuild()
 
     # ---------------------------------------------------------------- build
     def rebuild(self, seed: Optional[int] = None) -> None:
+        running = bool(self._clock_run)
+        self.stop_realtime()
         with self._lock:
             if seed is not None:
                 self.seed = int(seed)
@@ -74,20 +84,28 @@ class MatchSession:
             self.runner.policies["blue"] = ScriptedPolicy(
                 "blue", self.runner.rng)
             self.runner.manual = None
-            # GL 观赛时不建 MuJoCo Renderer（全屏卡顿主因）
-            if self.use_gl_present:
+            # GL 观赛时不建 MuJoCo Renderer（全屏卡顿主因，也会抢走 pygame 上下文）
+            if self.renderer is not None:
+                try:
+                    self.renderer.close()
+                except Exception:  # noqa: BLE001
+                    pass
                 self.renderer = None
-            else:
+            if not self.use_gl_present:
                 self.renderer = mujoco.Renderer(
                     self.runner.world.model, height=RENDER_H, width=RENDER_W)
             self.orbit.apply_preset("overview")
             self._wall0 = time.perf_counter()
+            self._last_wall = self._wall0
             self._sim_anchor = float(self.runner.clock.t)
             self.hist_score_diff.clear()
             self.hist_tip_red.clear()
             self.hist_speed_a.clear()
             self.java_status = {"state": "idle"}
+            self._published = None
             self._apply_seat_locked()
+        if running:
+            self.start_realtime()
 
     def enable_gl_present(self, on: bool) -> None:
         """切换呈现后端；会重建 Renderer（开 GL 时拆掉）。"""
@@ -97,66 +115,86 @@ class MatchSession:
         self.use_gl_present = on
         with self._lock:
             if on:
+                if self.renderer is not None:
+                    try:
+                        self.renderer.close()
+                    except Exception:  # noqa: BLE001
+                        pass
                 self.renderer = None
             elif self.runner is not None and self.renderer is None:
                 self.renderer = mujoco.Renderer(
                     self.runner.world.model, height=RENDER_H, width=RENDER_W)
 
     def pose_snapshot(self) -> Optional[dict]:
+        # 已发布的快照不走物理锁，避免和 mj_step 互相等待
+        if self._clock_run:
+            with self._snap_lock:
+                snap = self._published
+            if snap is not None:
+                self._follow_locked(snap)
+                return snap
         with self._lock:
             m = self.runner
             if m is None:
                 return None
-            snap = m.world.pose_snapshot()
-            # 观赛窗 HUD：比分 / 阶段 / TIP 载荷（不经 Renderer）
-            try:
-                from biobuzz_sim.ops.telemetry import tip_load_pct
-                sc = m.score.summary()
-                snap["hud"] = {
-                    "t": float(m.clock.t),
-                    "phase": str(m.clock.phase),
-                    "remaining": float(m.clock.remaining),
-                    "paused": bool(self.paused),
-                    "speed": float(self.speed),
-                    "seed": int(self.seed),
-                    "score": {
-                        "red": int(sc["red"]["score"]),
-                        "blue": int(sc["blue"]["score"]),
-                    },
-                    "tips": {
-                        "red": int(sc["red"]["tips"]),
-                        "blue": int(sc["blue"]["tips"]),
-                    },
-                    "tip_pct": {
-                        "red": float(tip_load_pct(m.world, "red")),
-                        "blue": float(tip_load_pct(m.world, "blue")),
-                    },
-                    "camera": self.orbit.mode,
-                }
-                # 最近事件（观赛窗滚动条）
-                evs = []
-                for e in list(m.score.events)[-6:]:
-                    evs.append({
-                        "t": round(float(e.t), 1),
-                        "alliance": e.alliance,
-                        "kind": e.kind,
-                        "points": int(e.points),
-                    })
-                snap["hud"]["events"] = evs
-            except Exception:  # noqa: BLE001
-                snap["hud"] = {"t": float(snap.get("t", 0.0)), "phase": "—"}
-            # 跟随相机：把 look 钉到目标车
-            fk = self.orbit.follow_key
-            if fk and fk in (snap.get("robots") or {}):
-                p = snap["robots"][fk]["pos"]
-                self.orbit.look = [float(p[0]), float(p[1]),
-                                   float(p[2]) + 0.15]
+            snap = self._decorate_snap_locked(m.world.pose_snapshot())
+            self._follow_locked(snap)
             self._frame_i += 1
             if self._frame_i % 2 == 0:
                 self._push_history_locked()
             return snap
 
+    def _follow_locked(self, snap: dict) -> None:
+        fk = self.orbit.follow_key
+        if fk and fk in (snap.get("robots") or {}):
+            p = snap["robots"][fk]["pos"]
+            self.orbit.look = [float(p[0]), float(p[1]),
+                               float(p[2]) + 0.15]
+
+    def _decorate_snap_locked(self, snap: dict) -> dict:
+        m = self.runner
+        if m is None:
+            return snap
+        # 观赛窗 HUD：比分 / 阶段 / TIP 载荷（不经 Renderer）
+        try:
+            from biobuzz_sim.ops.telemetry import tip_load_pct
+            sc = m.score.summary()
+            snap["hud"] = {
+                "t": float(m.clock.t),
+                "phase": str(m.clock.phase),
+                "remaining": float(m.clock.remaining),
+                "paused": bool(self.paused),
+                "speed": float(self.speed),
+                "seed": int(self.seed),
+                "score": {
+                    "red": int(sc["red"]["score"]),
+                    "blue": int(sc["blue"]["score"]),
+                },
+                "tips": {
+                    "red": int(sc["red"]["tips"]),
+                    "blue": int(sc["blue"]["tips"]),
+                },
+                "tip_pct": {
+                    "red": float(tip_load_pct(m.world, "red")),
+                    "blue": float(tip_load_pct(m.world, "blue")),
+                },
+                "camera": self.orbit.mode,
+            }
+            evs = []
+            for e in list(m.score.events)[-6:]:
+                evs.append({
+                    "t": round(float(e.t), 1),
+                    "alliance": e.alliance,
+                    "kind": e.kind,
+                    "points": int(e.points),
+                })
+            snap["hud"]["events"] = evs
+        except Exception:  # noqa: BLE001
+            snap["hud"] = {"t": float(snap.get("t", 0.0)), "phase": "—"}
+        return snap
+
     def close(self) -> None:
+        self.stop_realtime()
         with self._lock:
             if self.runner is not None:
                 try:
@@ -206,6 +244,30 @@ class MatchSession:
                 return
             m.manual.set_axes(vx=vx, vy=vy, wz=wz, key=key)
 
+    def apply_manual_drive(self, key: str, vx: float, vy: float, wz: float,
+                           intake: bool = False, shoot: bool = False,
+                           outtake: bool = False) -> None:
+        """网页控制台：速度 + 吸球/出手/吐球。"""
+        self.set_manual_axes(key, vx, vy, wz)
+        with self._lock:
+            m = self.runner
+            if m is None:
+                return
+            ex = m.executors.get(str(key))
+            if ex is None:
+                return
+            ex.manual_intake = bool(intake)
+            if shoot:
+                try:
+                    ex.force_fire(loose_deg=50.0)
+                except Exception:  # noqa: BLE001
+                    pass
+            if outtake:
+                try:
+                    ex.outtake_one()
+                except Exception:  # noqa: BLE001
+                    pass
+
     def set_speed(self, speed: float) -> None:
         with self._lock:
             self.speed = float(max(0.25, min(4.0, speed)))
@@ -244,43 +306,105 @@ class MatchSession:
         if self.runner is None:
             return
         sp = max(self.speed, 1e-6)
-        self._wall0 = time.perf_counter() - float(self.runner.clock.t) / sp
+        now = time.perf_counter()
+        self._wall0 = now - float(self.runner.clock.t) / sp
+        self._last_wall = now
         self._sim_anchor = float(self.runner.clock.t)
 
-    # ---------------------------------------------------------------- step / render
-    def tick(self, max_catchup: int = 4) -> int:
-        """墙钟追赶（与 match_view.tick_realtime 同语义）。返回本帧推进次数。"""
-        with self._lock:
-            m = self.runner
-            if m is None or m.finished or self.paused:
-                return 0
-            # TELEOP 重新锁人手
-            if self.human_on and m.clock.phase == "TELEOP":
+    def _apply_teleop_axes_locked(self) -> None:
+        m = self.runner
+        if m is None:
+            return
+        if self.human_on and m.clock.phase == "TELEOP":
+            for k in self.human_keys:
+                ex = m.executors.get(k)
+                if ex is not None:
+                    ex.human_locked = True
+            for k, ax in self._axes.items():
+                if m.manual is not None and k in m.manual.keys:
+                    m.manual.set_axes(vx=ax[0], vy=ax[1], wz=ax[2], key=k)
+        elif self.human_on and m.clock.phase != "TELEOP":
+            if m.manual is not None:
                 for k in self.human_keys:
-                    ex = m.executors.get(k)
-                    if ex is not None:
-                        ex.human_locked = True
-                for k, ax in self._axes.items():
-                    if m.manual is not None and k in m.manual.keys:
-                        m.manual.set_axes(vx=ax[0], vy=ax[1], wz=ax[2], key=k)
-            elif self.human_on and m.clock.phase != "TELEOP":
-                if m.manual is not None:
-                    for k in self.human_keys:
-                        m.manual.set_axes(0.0, 0.0, 0.0, key=k)
+                    m.manual.set_axes(0.0, 0.0, 0.0, key=k)
 
-            sp = max(self.speed, 1e-6)
-            target = (time.perf_counter() - self._wall0) * sp
-            chunk = 1.0 / 60.0
-            if target - float(m.clock.t) > max(0.40, 0.25 * sp):
-                self._resync_clock()
-                return 0
-            steps = 0
-            while (not m.finished
-                   and float(m.clock.t) + 1e-9 < target
-                   and steps < max_catchup):
-                m.advance(chunk)
-                steps += 1
-            return steps
+    # ---------------------------------------------------------------- step / render
+    def tick(self, *_args, **_kwargs) -> float:
+        """没有实时线程时：按墙钟 Δt 推进。线程已启动则由线程独占步进。"""
+        if self._clock_run:
+            return 0.0
+        with self._lock:
+            return self._advance_wall_locked()
+
+    def start_realtime(self) -> None:
+        """物理与画面拆开：本线程按墙钟推进，绘制只读最近快照。"""
+        if self._clock_thread is not None and self._clock_thread.is_alive():
+            return
+        self._resync_clock()
+        self._clock_run = True
+        self._clock_thread = threading.Thread(
+            target=self._clock_loop, name="biobuzz-physics", daemon=True)
+        self._clock_thread.start()
+
+    def stop_realtime(self) -> None:
+        self._clock_run = False
+        th = self._clock_thread
+        self._clock_thread = None
+        if th is not None and th.is_alive() and threading.current_thread() is not th:
+            th.join(timeout=2.0)
+
+    def _clock_loop(self) -> None:
+        # 锁只包住步进；观赛窗 draw 在锁外，所以能和物理重叠
+        while self._clock_run:
+            idle = True
+            with self._lock:
+                m = self.runner
+                if m is None or self.paused or m.finished:
+                    now = time.perf_counter()
+                    self._last_wall = now
+                    if m is not None and not m.finished:
+                        sp = max(self.speed, 1e-6)
+                        self._wall0 = now - float(m.clock.t) / sp
+                else:
+                    self._apply_teleop_axes_locked()
+                    now = time.perf_counter()
+                    self._last_wall = now
+                    sp = max(self.speed, 1e-6)
+                    behind = (now - self._wall0) * sp - float(m.clock.t)
+                    if behind > 0.5:
+                        self._resync_clock()
+                        behind = 0.0
+                    elif behind > 1e-4:
+                        m.advance(float(min(behind, 0.05)))
+                    if now - self._pub_t >= 1.0 / 60.0:
+                        snap = self._decorate_snap_locked(m.world.pose_snapshot())
+                        with self._snap_lock:
+                            self._published = snap
+                        self._pub_t = now
+                        self._frame_i += 1
+                        if self._frame_i % 4 == 0:
+                            self._push_history_locked()
+                    idle = behind < 0.003
+            time.sleep(0.002 if idle else 0.0)
+
+    def _advance_wall_locked(self) -> float:
+        """持锁。返回推进前落后的仿真秒数。"""
+        m = self.runner
+        now = time.perf_counter()
+        self._last_wall = now
+        if m is None or m.finished or self.paused:
+            return 0.0
+        self._apply_teleop_axes_locked()
+        sp = max(self.speed, 1e-6)
+        target = (now - self._wall0) * sp
+        behind = target - float(m.clock.t)
+        if behind > 0.5:
+            # 切窗/卡死：锚回墙钟，避免一次补几百毫秒把线程拖死
+            self._resync_clock()
+            return 0.0
+        if behind > 1e-4:
+            m.advance(float(behind))
+        return float(behind)
 
     def _overlays_locked(self):
         m = self.runner

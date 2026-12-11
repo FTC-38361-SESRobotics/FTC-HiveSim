@@ -42,12 +42,18 @@ class ScriptedPolicy:
         self.last_t = 0.0
         self.flower_claims: Dict[int, str] = {}
         self.placed_flowers: set = set()
+        # AUTO 脚本：每台车一个下标。只在阶段内使用，不带进 TELEOP。
+        self._auto_plan = None
+        self._auto_i: Dict[str, int] = {}
+        self._auto_elapsed: Dict[str, float] = {}
 
     # ------------------------------------------------ 主决策
     def act(self, obs: Observation) -> Dict[str, Action]:
         # 限制单步 dt 上限，防止换场 8 s 后首个 TELEOP tick 一次性把 8 s 灌进 farm_t
         dt = min(1.0, max(0.0, obs.time - self.last_t))
         self.last_t = obs.time
+        if obs.phase == "AUTO":
+            return self._auto_script(obs, dt)
         my = [obs.robots[k] for k in self.my_keys if k in obs.robots]
         if not my:
             return {}
@@ -129,6 +135,167 @@ class ScriptedPolicy:
                 else:
                     acts[r.key] = Action("goto", target=self._roam_xy())
         return acts
+
+    def _auto_script(self, obs: Observation, dt: float) -> Dict[str, Action]:
+        """AUTO：预装射出 → 去花/花园再取一轮 → 再射 → 结束前回到装卸区。
+
+        10.5.4：结束时不贴墙记 LEAVE，车身进 LOADING ZONE 记 PARK。
+        两台车分东西两条路，避免贴在一起。
+        """
+        if self._auto_plan is None and self.alliance in obs.hives:
+            self._auto_plan = self._build_auto_plan(obs)
+        plan = self._auto_plan
+        hive = obs.hives.get(self.alliance)
+        stance = (tuple(hive.stances[0]) if hive is not None and hive.stances
+                  else (plan["stance"] if plan else (0.0, 0.0)))
+        acts: Dict[str, Action] = {}
+        for i, key in enumerate(self.my_keys):
+            robot = obs.robots.get(key)
+            if robot is None:
+                continue
+            steps = (plan["primary"] if i == 0 else plan["mate"]) if plan else (
+                ("act", "idle", 1e9),)
+            # 结束前约 8 s 强制开回装卸区，否则来不及 PARK
+            if i == 0 and plan is not None and obs.time >= 27.5:
+                park_i = plan["park_i"][i]
+                if self._auto_i.get(key, 0) < park_i:
+                    self._auto_i[key] = park_i
+                    self._auto_elapsed[key] = 0.0
+            idx = min(self._auto_i.get(key, 0), len(steps) - 1)
+            kind, payload, dur = steps[idx]
+            shot_at = (0.0, 0.0)
+            for j, (sk, sp, _sd) in enumerate(steps):
+                if sk == "drive" and j <= idx:
+                    shot_at = sp
+            done = False
+            if kind == "drive":
+                tx, ty = payload
+                later = any(steps[j][0] == "drive" for j in range(idx + 1, len(steps)))
+                tol = 0.20 if later else 0.18
+                if math.hypot(robot.x - tx, robot.y - ty) <= tol:
+                    done = True
+                acts[key] = Action("goto", target=(float(tx), float(ty)),
+                                   direct=True)
+            else:
+                elapsed = self._auto_elapsed.get(key, 0.0) + dt
+                hive_now = obs.hives.get(self.alliance)
+                second = payload == "shoot2"
+                ready = (not second) or (
+                    hive_now is not None and int(hive_now.tips) >= 1
+                    and not hive_now.tipping)
+                if second and not ready:
+                    acts[key] = Action("goto", target=shot_at, direct=True)
+                else:
+                    if payload in ("shoot", "shoot2") and robot.carried <= 0 and elapsed > 0.4:
+                        done = True
+                    elif payload == "fill" and robot.carried >= 4:
+                        done = True
+                    elif elapsed >= dur and payload != "shoot2":
+                        done = True
+                    elif second and ready and elapsed >= dur:
+                        done = True
+                    if not done and not (second and not ready):
+                        self._auto_elapsed[key] = elapsed
+                    if payload in ("shoot", "shoot2") and (not second or ready):
+                        acts[key] = Action("shoot", target=shot_at,
+                                           hive=self.alliance, direct=True)
+                    elif key not in acts:
+                        acts[key] = Action("idle", direct=True)
+            if done and idx < len(steps) - 1:
+                self._auto_i[key] = idx + 1
+                self._auto_elapsed[key] = 0.0
+        return acts
+
+    def _build_auto_plan(self, obs: Observation) -> dict:
+        """当前启用 v2。v1 留在 `_auto_plan_v1`。"""
+        return self._auto_plan_v2(obs)
+
+    def _auto_plan_v1(self, obs: Observation) -> dict:
+        """v1：A/C 沿出生点正北打进 4 颗并回装卸区；B/D 只去停车。
+
+        已在 visuals=True 整场核对：不过中线、不碰立柱、双方各 TIP 1、四车 PARK+LEAVE。
+        """
+        def mir(xy):
+            x, y = float(xy[0]), float(xy[1])
+            return (x, y) if self.alliance == "red" else (-x, -y)
+
+        def own(red_xy):
+            x, y = mir(red_xy)
+            if self.alliance == "red":
+                x = min(float(x), -0.15)
+            else:
+                x = max(float(x), 0.15)
+            return (float(x), float(y))
+
+        shot = own((-1.40, 1.35))
+        park_a = own((-1.48, -0.58))
+        park_b = own((-1.42, -1.28))
+        primary = (
+            ("drive", shot, 0.0),
+            ("act", "shoot", 6.0),
+            ("drive", park_a, 0.0),
+            ("act", "idle", 1e9),
+        )
+        mate = (
+            ("drive", own((-0.55, -1.25)), 0.0),
+            ("drive", park_b, 0.0),
+            ("act", "idle", 1e9),
+        )
+        return {"stance": shot, "primary": primary, "mate": mate, "park_i": (2, 1)}
+
+    def _auto_plan_v2(self, obs: Observation) -> dict:
+        """v2：A 打北侧触发第一次翻转；B 停在南侧射点接应，翻转后把预装打进新的上格。
+
+        A 再去花园收 4 颗，回到南侧补射。两边合计 8 颗花粉，争取第二次翻转。
+        南侧射点在翻转前 ok=0，不会提前把球打进旧的上格。
+        """
+        def mir(xy):
+            x, y = float(xy[0]), float(xy[1])
+            return (x, y) if self.alliance == "red" else (-x, -y)
+
+        def own(red_xy):
+            x, y = mir(red_xy)
+            if self.alliance == "red":
+                x = min(float(x), -0.15)
+            else:
+                x = max(float(x), 0.15)
+            return (float(x), float(y))
+
+        shot_n = own((-1.40, 1.35))
+        # 先把车头对准花粉列的 x，再正北开进花园，进料口才能罩住 4 颗。
+        garden_x = own((-1.57, 1.10))
+        garden = own((-1.57, 1.66))
+        clear = own((-1.42, 1.15))
+        shot_s_a = own((-1.50, -1.30))
+        shot_s_b = own((-0.80, -1.30))
+        park_a = own((-1.48, -0.58))
+        park_b = own((-1.42, -1.28))
+        primary = (
+            ("drive", shot_n, 0.0),
+            ("act", "shoot", 6.0),
+            ("drive", garden_x, 0.0),
+            ("drive", garden, 0.0),
+            ("act", "fill", 2.2),
+            ("drive", clear, 0.0),
+            ("drive", shot_s_a, 0.0),
+            ("act", "shoot2", 6.0),
+            ("drive", park_a, 0.0),
+            ("act", "idle", 1e9),
+        )
+        # B 在南侧把预装打进翻转后的上格，原地等到 A 补射离开，再进装卸区。
+        mate = (
+            ("drive", shot_s_b, 0.0),
+            ("act", "shoot2", 7.0),
+            ("act", "idle", 8.5),
+            ("drive", park_b, 0.0),
+            ("act", "idle", 1e9),
+        )
+        return {
+            "stance": shot_n,
+            "primary": primary,
+            "mate": mate,
+            "park_i": (8, 3),
+        }
 
     # ------------------------------------------------ 行为层决策
     def _should_shoot(self, obs: Observation, r: RobotObs, role: str,

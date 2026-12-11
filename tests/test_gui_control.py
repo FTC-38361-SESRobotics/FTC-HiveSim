@@ -43,8 +43,8 @@ def test_rel_or_abs_roundtrip():
     java, cfg = cc.java_example_paths(root)
     rel = cc.rel_or_abs(root, str(java))
     assert rel is not None and rel.endswith(".java")
-    assert java.name == "DualShoot.java"
-    assert cfg.name == "robot_config_AB.yaml"
+    assert java.name == "DualStarterbotAuto.java"
+    assert cfg.name == "robot_config_starterbot_AB.yaml"
     assert cc.rel_or_abs(root, "") is None
     assert cc.rel_or_abs(root, "does/not/exist.java") is None
 

@@ -90,11 +90,16 @@ def test_flower_balls_stay_hidden():
     try:
         obs = r.observe()
         visible_ids = {b.id for b in obs.balls}
+        from biobuzz_sim.match import rules
         flower_balls = [
             bid for bid, rec in r.world.elements.items()
             if (not rec["carried"] and not rec["disabled"]
                 and rec["kind"] == "POLLEN"
-                and float(r.world.data.xpos[bid][2]) > 0.25)
+                and any(rules.ball_in_flower_well(
+                    float(r.world.data.xpos[bid][0]),
+                    float(r.world.data.xpos[bid][1]),
+                    float(r.world.data.xpos[bid][2]), fi)
+                    for fi in range(len(rules.FLOWER_BASES))))
         ]
         assert len(flower_balls) > 0
         assert all(bid not in visible_ids for bid in flower_balls)
