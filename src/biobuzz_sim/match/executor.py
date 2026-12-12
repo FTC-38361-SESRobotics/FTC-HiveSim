@@ -1,11 +1,9 @@
-"""把策略动作变成 MuJoCo 控制量：A* 路径跟踪、吸球、解析弹道投篮。
+"""把策略动作变成 MuJoCo 控制量：A* 路径跟踪、进料/飞轮电机。
 
-设计取舍（与方案一致）：
-  · 移动是真实物理（体坐标速度环力控 + 纯跟踪）。
-  · 吸球是"运动学吸附"：仅车头 intake 口矩形内、且车位未满 4 个才贴到车上并关碰撞，
-    侧碰/尾碰不吸；避免球在车体内人造互穿。
-  · 投篮：解析弹道求 (pitch, speed)，出球速度受飞轮实际转速限制
-    （ω→v 查表 + 一阶爬升在 MjMatch._update_flywheels）。
+设计取舍：
+  · 移动是真实物理（体坐标速度环力控 + 纯跟踪）；AUTO 站位/走位与 v0.8.8 一致。
+  · 吸球/仓内滚动/发射只写关节 ctrl：辊摩擦进仓，风车拨球，飞轮摩擦出射。
+  · 不写球的 qpos/qvel，不关球碰撞，不钉仓。HUD 仍用解析弹道预瞄。
 """
 from __future__ import annotations
 
@@ -166,6 +164,8 @@ class RobotExecutor:
         self.human_locked: bool = False   # True 时忽略非 drive 动作
         self.turret: Dict[str, float] = {}
         self.turret_arc: List[Tuple[float, float, float]] = []
+        self._launch_hold = 0.0
+        self._launch_prev_n = 0
 
     # ------------------------------------------------ 接口
     def set_action(self, action: Action) -> None:
@@ -184,15 +184,11 @@ class RobotExecutor:
 
     def update(self, dt: float) -> None:
         if getattr(self, "external_drive", False):
-            if self.manual_intake is None or self.manual_intake:
-                self._try_pickup()
             return
+        self._apply_mechs(dt)
         w, r, a = self.world, self.robot, self.action
         pos = w.data.xpos[r.body]
         p2 = (float(pos[0]), float(pos[1]))
-        # AI 常吸；人手仅按住 J/SHIFT 时在车头口吸
-        if self.manual_intake is None or self.manual_intake:
-            self._try_pickup()
 
         # 玩家速度指令：直接机体系驱动，不做 A*
         if a.kind == "drive" or self.human_locked:
@@ -210,9 +206,9 @@ class RobotExecutor:
             return
         if a.direct and a.kind == "shoot":
             err = self._aim_error()
+            # 站位/朝向到位后只拉飞轮；球靠摩擦出射（HUD 仍算 ok）
             sol = self.compute_turret()
-            # 这个位置已经能进格：只转向、发射，不要再往站位上挤
-            if float(sol.get("ok", 0.0)) > 0.5:
+            if float(sol.get("ok", 0.0)) > 0.5 or abs(err) < math.radians(AI_FIRE_AIM_DEG):
                 self._stop(turn=err, dt=dt)
                 if abs(err) < math.radians(AI_FIRE_AIM_DEG):
                     self._maybe_fire()
@@ -231,7 +227,7 @@ class RobotExecutor:
             self._stop()
             return
 
-        # 投篮：能进格且大致对准就出手；否则一直开到站位，不在半路停住空转
+        # 投篮走位与 v0.8.8 一致：开到站位；对准后只开电机，不灌球速
         if a.kind == "shoot":
             stance = a.target
             dist = (math.hypot(p2[0] - stance[0], p2[1] - stance[1])
@@ -239,11 +235,9 @@ class RobotExecutor:
             if dist < 0.75:
                 err = self._aim_error()
                 if abs(err) < math.radians(AI_FIRE_AIM_DEG):
-                    sol = self.compute_turret()
-                    if float(sol.get("ok", 0.0)) > 0.5:
-                        self._stop(turn=err, dt=dt)
-                        self._maybe_fire()
-                        return
+                    self._stop(turn=err, dt=dt)
+                    self._maybe_fire()
+                    return
                 if stance is not None and dist <= 0.22:
                     self._stop(turn=err, dt=dt)
                     return
@@ -325,99 +319,64 @@ class RobotExecutor:
         p = self.world.data.xpos[self.robot.body]
         return float(bp[2]) < float(p[2]) + INTAKE_Z_MAX
 
-    def _try_pickup(self) -> None:
-        w, r = self.world, self.robot
+    def _apply_mechs(self, dt: float) -> None:
+        """只写进料/飞轮/风车 ctrl；仓内球由接触更新。"""
+        w, r, a = self.world, self.robot, self.action
         limit = int(r.cfg.control_limit)
-        if len(r.carried) >= limit:
-            return
-        best, bd = None, 1e9
-        for bid, rec in w.elements.items():
-            if rec["carried"] or rec["disabled"]:
-                continue
-            # G408：不得 CONTROL 对手的 NECTAR
-            if rec["kind"].startswith("NECTAR_") and rec["kind"] != f"NECTAR_{self.alliance}":
-                continue
-            # 最后 60 s 前不捡 NECTAR：留给花（G410 前放花只值 2 分/个，还要吃犯规）
-            if (rec["kind"].startswith("NECTAR_")
-                    and w.time < rules.TOTAL_S - rules.NECTAR_UNLOCK_REMAINING_S):
-                continue
-            if rec.get("no_pick_until", 0.0) > w.time:
-                continue
-            bp = w.data.xpos[bid]
-            if any(rules.ball_in_flower_well(float(bp[0]), float(bp[1]),
-                                             float(bp[2]), fi,
-                                             radius=rules.POLLEN_R)
-                   for fi in range(len(rules.FLOWER_BASES))):
-                continue
-            bx, by = self._intake_body_xy(bp[:2])
-            if bx < INTAKE_X0 or bx > INTAKE_X1 or abs(by) > INTAKE_HALF_Y:
-                continue
-            if float(bp[2]) >= float(w.data.xpos[r.body][2]) + INTAKE_Z_MAX:
-                continue
-            # 口内优先吸更靠前的球
-            score = -bx
-            if score < bd:
-                best, bd = bid, score
-        if best is None:
-            return
-        rec = w.elements[best]
-        rec["carried"] = True
-        rec["initial"] = False
-        r.carried.append(best)
-        # 关碰撞防顶车；保持可见，贴在车顶料仓里
-        w.set_ball_active(best, False)
-        w.set_ball_visible(best, True)
-        w._pin_carried_ball(r, best, len(r.carried) - 1)
+        if self.manual_intake is False:
+            ip = 0.0
+        elif self.manual_intake is True:
+            ip = 1.0
+        elif a.kind == "collect":
+            ip = 1.0
+        elif a.kind in ("shoot", "park", "idle", "hold", "flower", "garden"):
+            ip = 0.0
+        else:
+            ip = 0.0 if len(r.carried) >= limit else 1.0
+        w.set_intake_power(r, ip)
+
+        if self._launch_hold > 0.0:
+            self._launch_hold = max(0.0, self._launch_hold - float(dt))
+            lp = 1.0
+            n = len(r.carried)
+            if n < self._launch_prev_n:
+                self.shots += self._launch_prev_n - n
+                self._launch_prev_n = n
+        elif a.kind == "shoot" and not self.human_locked:
+            err = abs(self._aim_error())
+            lp = 1.0 if err < math.radians(AI_FIRE_AIM_DEG + 8.0) else 0.40
+        else:
+            lp = 0.0
+        w.set_launch_power(r, lp)
+
+    def _try_pickup(self) -> None:
+        """进球靠辊摩擦。开进料电机。"""
+        self.world.set_intake_power(self.robot, 1.0)
 
     def _maybe_fire(self) -> bool:
         w, r = self.world, self.robot
         if not r.carried:
             return False
         if w.time < self.shot_gate[self.alliance]:
+            w.set_launch_power(r, 1.0)
             return False
-        if not self._fire_one():
-            return False
-        self.shot_gate[self.alliance] = w.time + FIRE_INTERVAL
-        return True
+        return self._fire_one()
 
     def force_fire(self, loose_deg: float = 25.0) -> bool:
-        """FORCE FIRE：放宽对准门限直接出手（人机对战 X 键）。"""
+        """人手 SPACE/X：对准后拉飞轮/风车，不写球速。"""
         if not self.robot.carried:
-            return False
-        if self.world.time < self.shot_gate[self.alliance]:
             return False
         if abs(self._aim_error()) > math.radians(loose_deg):
             return False
-        if not self._fire_one():
-            return False
-        self.shot_gate[self.alliance] = self.world.time + FIRE_INTERVAL
-        return True
+        return self._fire_one()
 
     def outtake_one(self) -> bool:
-        """OUTTAKE：在车尾扔下一颗携带球。"""
+        """OUTTAKE：反转进料辊，球自己掉，不瞬移。"""
         w, r = self.world, self.robot
         if not r.carried:
             return False
-        bid = r.carried.pop()
-        rec = w.elements[bid]
-        pos = w.data.xpos[r.body]
-        yaw = w._yaw_from_qpos(r)
-        # 车后方 0.35 m 落地（夹在场地内，防止贴墙吐球出界）
-        lim = rules.FIELD_HALF_M - 0.06
-        drop = np.array([_clamp(float(pos[0]) - 0.35 * math.cos(yaw), -lim, lim),
-                         _clamp(float(pos[1]) - 0.35 * math.sin(yaw), -lim, lim),
-                         0.08])
-        qa = w._qpos_adr(bid)
-        va = w._qvel_adr(bid)
-        w.data.qpos[qa:qa + 3] = drop
-        w.data.qpos[qa + 3:qa + 7] = [1.0, 0.0, 0.0, 0.0]
-        w.data.qvel[va:va + 6] = 0.0
-        rec["carried"] = False
-        rec["disabled"] = False
-        rec["initial"] = False
-        rec["no_pick_until"] = w.time + 0.8
-        w.set_ball_active(bid, True)
-        w.set_ball_visible(bid, True)
+        w.set_intake_power(r, -1.0)
+        w.set_launch_power(r, 0.0)
         return True
 
     def _shot_start(self, dirn_xy: np.ndarray) -> np.ndarray:
@@ -494,50 +453,14 @@ class RobotExecutor:
         return list(getattr(self, "turret_arc", []) or [])
 
     def _fire_one(self) -> bool:
+        """拉飞轮 + 风车；不写球 qvel。仓空后靠体积查询掉 carried。"""
         w, r = self.world, self.robot
         if not r.carried:
             return False
-        # 先解弹道再出仓：避免 pop 后 carried 为空导致 ok=0
-        sol = self.compute_turret()
-        if float(sol.get("ok", 0.0)) < 0.5:
-            return False
-        dirn = np.array([sol["dir_x"], sol["dir_y"]], dtype=float)
-        dn = float(np.linalg.norm(dirn))
-        if dn < 1e-6:
-            return False
-        dirn = dirn / dn
-        start = self._shot_start(dirn)
-        pitch = float(sol["pitch"])
-        speed = float(sol["speed"])
-        v_cap = flywheel_exit_speed(float(getattr(r, "fly_omega", 0.0)))
-        if v_cap < SHOT_SPEED_MIN * 0.55:
-            return False
-        speed = min(speed, max(v_cap, SHOT_SPEED_MIN * 0.55))
-        # 人手：零散布；AI：极小散布（不再像随机）
-        sig = 0.0 if self.human_locked else AIM_SIGMA_DEG
-        ang = math.atan2(dirn[1], dirn[0])
-        if sig > 1e-6:
-            ang += math.radians(float(self.rng.normal(0.0, sig)))
-        vel = np.array([math.cos(pitch) * speed * math.cos(ang),
-                        math.cos(pitch) * speed * math.sin(ang),
-                        math.sin(pitch) * speed])
-
-        bid = r.carried.pop(0)
-        rec = w.elements[bid]
-        qa = w._qpos_adr(bid)
-        va = w._qvel_adr(bid)
-        w.data.qpos[qa:qa + 3] = start
-        w.data.qpos[qa + 3:qa + 7] = [1.0, 0.0, 0.0, 0.0]
-        w.data.qvel[va:va + 6] = [float(vel[0]), float(vel[1]), float(vel[2]),
-                                 0.0, 0.0, 0.0]
-        rec["carried"] = False
-        rec["disabled"] = False
-        rec["initial"] = False
-        rec["no_pick_until"] = w.time + 1.4
-        w.set_ball_active(bid, True)
-        w.set_ball_visible(bid, True)
-        self.slot = (self.slot + 1) % 4
-        self.shots += 1
+        w.set_launch_power(r, 1.0)
+        self._launch_hold = 2.8
+        self._launch_prev_n = len(r.carried)
+        self.shot_gate[self.alliance] = w.time + FIRE_INTERVAL
         return True
 
     # ------------------------------------------------ 几何

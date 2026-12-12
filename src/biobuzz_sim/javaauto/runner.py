@@ -104,12 +104,18 @@ def launch_power_for_car(motor_sim: Sequence[str], powers: Sequence[float],
 def intake_power_for_car(motor_sim: Sequence[str], powers: Sequence[float],
                          car: str) -> float:
     """该车 intake 电机功率绝对值（多口取最大）。"""
+    return abs(intake_power_signed(motor_sim, powers, car))
+
+
+def intake_power_signed(motor_sim: Sequence[str], powers: Sequence[float],
+                        car: str) -> float:
+    """该车 intake 有符号功率（反转吐球）。"""
     best = 0.0
     for i, sim in enumerate(motor_sim):
         if car_key_from_sim(sim) != car or "intake" not in sim:
             continue
-        if i < len(powers):
-            best = max(best, abs(float(powers[i])))
+        if i < len(powers) and abs(float(powers[i])) >= abs(best):
+            best = float(powers[i])
     return best
 
 
@@ -193,7 +199,7 @@ class JavaMatch:
             ex.action = Action("drive", vx=vx, vy=vy, wz=wz)
 
     def _apply_aux(self, w) -> None:
-        """舵机状态记录 + intake 吸球 + 发射电机门控出手（不再重复调 _apply_mecanum）。"""
+        """舵机状态记录 + 进料/飞轮只写关节 ctrl。"""
         for key, rob in w.robots.items():
             if rob.alliance != self.alliance:
                 continue
@@ -625,49 +631,14 @@ class JavaMatch:
         self._servo_state = list(self._last_servos)
 
     def _maybe_intake_from_motor(self, w, key: str, rob) -> None:
-        """intake 功率够大 → 与 AI 同一套车头口运动学吸球（官方 TeleOp 开吸即收）。"""
-        ip = intake_power_for_car(self.motor_sim, self._last_motors, key)
-        if ip < 0.30:
-            return
-        ex = self._execs.get(key)
-        if ex is None:
-            ex = self._make_executor(w, key)
-            if ex is None:
-                return
-            self._execs[key] = ex
-        try:
-            ex.manual_intake = True
-            ex._try_pickup()
-        except Exception:  # noqa: BLE001
-            pass
+        """Java intake 功率 → 进料辊关节 ctrl（摩擦收球，不吸附）。"""
+        ip = intake_power_signed(self.motor_sim, self._last_motors, key)
+        w.set_intake_power(rob, ip)
 
     def _maybe_fire_from_motor(self, w, key: str, rob) -> None:
-        """发射电机功率够大 → 仅在站位/朝向合格时出手。
-
-        2026-12-05 前：功率一够就 `_fire_one()`，半路/朝向歪也会出球 → 准度差。
-        现与 AI 执行器同一套门禁（略放宽），不到位只空转电机、不出球。
-        """
-        if not rob.carried:
-            return
+        """Java 发射电机功率 → 飞轮/风车关节 ctrl（摩擦出球，不灌速度）。"""
         lp = launch_power_for_car(self.motor_sim, self._last_motors, key)
-        if lp < 0.5:
-            return
-        ex = self._execs.get(key)
-        if ex is None:
-            ex = self._make_executor(w, key)
-            if ex is None:
-                return
-            self._execs[key] = ex
-        if w.time < ex.shot_gate.get(ex.alliance, 0.0):
-            return
-        if not self._java_shot_allowed(w, key, ex):
-            return
-        try:
-            from biobuzz_sim.match.executor import FIRE_INTERVAL
-            if ex._fire_one():
-                ex.shot_gate[ex.alliance] = w.time + FIRE_INTERVAL
-        except Exception:            # noqa: BLE001
-            pass
+        w.set_launch_power(rob, max(0.0, min(1.0, float(lp))))
 
     def _java_shot_allowed(self, w, key: str, ex) -> bool:
         """站位靠近任一本方站位，且朝向对准格口。"""

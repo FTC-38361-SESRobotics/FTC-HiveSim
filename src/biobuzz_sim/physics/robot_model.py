@@ -79,7 +79,123 @@ HOOD_TILT = math.radians(37.0)
 
 INTAKE_R = 0.024               # 48 mm Gecko
 INTAKE_W = 0.184               # 七轮轴长 ~184 mm
+GECKO72_R = 0.036              # 72 mm 角 Gecko
+# 球 contype=4。conaffinity：地(1) + 车体结构(2) + 球(4) + 墙(8) + 进料/飞轮(32)。
+MECH_CT, MECH_CA = 32, 4
+BALL_GEOM_CA = 1 + 2 + 4 + 8 + 32
+MECH_SOL = 'solref="0.012 1" solimp="0.9 0.95 0.001"'
+# 机体系仓体积：37° 料道内（进料口后、飞轮前）。zmin 高于场地球心。
+HOPPER_AABB = (-0.10, 0.20, -0.11, 0.11, 0.045, 0.30)
+MOTOR_GECKO_RPM = 100.0
+MOTOR_WINDMILL_RPM = 180.0
+# 花粉半径（rules.POLLEN_R）；料道按此开间隙，避免循环 import
+PATH_BALL_R = 0.0356
 
+
+def _channel_ramp(intake_x: float, fly_x: float, fly_z: float,
+                  z_off: float) -> Tuple[float, float, float, float]:
+    """进料辊后方台阶接到仓底；仓底抬高到飞轮赤道附近，方便拨上轮缘。"""
+    x_a = float(intake_x) - 0.010
+    z_a = 0.006 + z_off
+    x_b = 0.050
+    # 球心约在飞轮中心高度：风车一拨就能蹭到轮缘
+    z_b = float(fly_z) - 0.020
+    return x_a, z_a, x_b, z_b
+
+
+def ball_mech_attr(friction: str = "1.8 0.08 0.001") -> str:
+    """进料辊 / 飞轮 / Gecko / 风车：只与球碰。"""
+    return (
+        f'contype="{MECH_CT}" conaffinity="{MECH_CA}" group="3" '
+        f'condim="6" friction="{friction}" {MECH_SOL}'
+    )
+
+
+def hopper_z_off(named: bool) -> float:
+    """CAD z=0 在地砖；简单底盘 body 原点在轮心，需下移 WHEEL_R。"""
+    return 0.0 if named else -WHEEL_R
+
+
+def hopper_aabb(named: bool = True) -> Tuple[float, float, float, float, float, float]:
+    dz = hopper_z_off(named)
+    xmin, xmax, ymin, ymax, zmin, zmax = HOPPER_AABB
+    return (xmin, xmax, ymin, ymax, zmin + dz, zmax + dz)
+
+
+def hopper_slots_local(named: bool = True) -> List[Tuple[float, float, float]]:
+    """开局预装：落在 CAD 罩板下方、飞轮前方的空腔里，保持碰撞。"""
+    dz = hopper_z_off(named)
+    if named:
+        # 一列排在飞轮前方中线。左右并排会互相挤出弹道（球直径 71 mm）。
+        # 第一颗贴在轮缘上前方，其余沿 +X 隔开一个直径。
+        return [
+            (-0.020, 0.0, 0.248 + dz),
+            ( 0.060, 0.0, 0.170 + dz),
+            ( 0.140, 0.0, 0.140 + dz),
+            ( 0.210, 0.0, 0.120 + dz),
+        ]
+    z_hop = 0.152 + 0.010 + PATH_BALL_R + dz
+    return [
+        (0.025, -0.018, z_hop),
+        (0.025,  0.018, z_hop),
+        (0.005, -0.018, z_hop),
+        (0.005,  0.018, z_hop),
+    ]
+
+
+def append_ball_path(out: List[str], f, key: str,
+                     intake_c: Tuple[float, float, float],
+                     fly_c: Tuple[float, float, float],
+                     z_off: float = 0.0) -> None:
+    """球料道：真碰撞空腔。进料口开口，台阶进仓，风车拨球，飞轮+罩板摩擦出射。
+
+    原版网格凸包不碰球（ct=2 ca=8）。这里只补空腔盒和 CAD 风车位拨轮。
+    """
+    wall = ball_mech_attr("0.40 0.05 0.001")
+    chute = ball_mech_attr("0.30 0.03 0.001")
+    ix = float(intake_c[0])
+    fx, fy, fz = float(fly_c[0]), float(fly_c[1]), float(fly_c[2]) + z_off
+    _x_a, _z_a, _x_b, hop_z = _channel_ramp(ix, fx, fz, z_off)
+    # 厚台阶：薄斜板会被球从底下钻过。辊先接触场地球，再一阶一阶走上仓。
+    out.append(
+        f'      <geom name="{key}_feed" type="box" pos="{f(ix - 0.065)} 0 {f(0.010 + z_off)}" '
+        f'size="0.035 0.080 0.010" mass="0" rgba="0 0 0 0" {chute}/>')
+    out.append(
+        f'      <geom name="{key}_ramp" type="box" pos="{f(0.110)} 0 {f(0.055 + z_off)}" '
+        f'size="0.032 0.080 0.014" mass="0" rgba="0 0 0 0" {chute}/>')
+    out.append(
+        f'      <geom name="{key}_ch_floor" type="box" pos="{f(0.015)} 0 {f(hop_z)}" '
+        f'size="0.070 0.080 0.010" mass="0" rgba="0 0 0 0" {chute}/>')
+    out.append(
+        f'      <geom name="{key}_ch_l" type="box" pos="{f(0.5 * (ix + fx))} {f(0.092)} {f(0.110 + z_off)}" '
+        f'size="0.13 0.006 0.070" mass="0" rgba="0 0 0 0" {wall}/>')
+    out.append(
+        f'      <geom name="{key}_ch_r" type="box" pos="{f(0.5 * (ix + fx))} {f(-0.092)} {f(0.110 + z_off)}" '
+        f'size="0.13 0.006 0.070" mass="0" rgba="0 0 0 0" {wall}/>')
+    # 送料辊：仓高、飞轮前方。正转把球拨向飞轮轮缘
+    wx, wy, wz = fx + 0.045, fy, fz - 0.005
+    out.append(
+        f'      <body name="windmill_{key}" pos="{f(wx)} {f(wy)} {f(wz)}">')
+    out.append(
+        f'        <joint name="windmill_{key}_j" type="hinge" axis="0 1 0" '
+        'damping="0.006" armature="0.001"/>')
+    out.append(
+        '        <inertial pos="0 0 0" mass="0.03" diaginertia="3e-5 2e-5 3e-5"/>')
+    feed = ball_mech_attr("1.6 0.08 0.001")
+    out.append(
+        f'        <geom name="windmill_{key}_p0" type="cylinder" '
+        f'size="0.028 0.040" euler="1.5707963 0 0" '
+        f'rgba="0.9 0.85 0.2 1" {feed}/>')
+    out.append("      </body>")
+    # 罩盖引导出射（CAD hood）
+    hood = ball_mech_attr("0.55 0.04 0.001")
+    out.append(
+        f'      <geom name="{key}_fly_hood" type="box" pos="{f(0.026)} {f(fy)} {f(0.20 + z_off)}" '
+        f'size="0.090 0.055 0.004" euler="0 {f(-LAUNCH_PITCH)} 0" '
+        f'mass="0" rgba="0 0 0 0" {hood}/>')
+    out.append(
+        f'      <geom name="{key}_hp_back" type="box" pos="{f(fx - 0.055)} 0 {f(hop_z + 0.055)}" '
+        f'size="0.008 0.055 0.070" mass="0" rgba="0 0 0 0" {wall}/>')
 
 @dataclass
 class RobotBuild:
@@ -293,17 +409,21 @@ def actuator_xml(key: str, fmt=lambda v: f"{v:.6g}", simple: bool = False) -> st
                    f'kv="22" ctrlrange="{-drive_vel:.1f} {drive_vel:.1f}" '
                    f'forcerange="{-peak:.3f} {peak:.3f}"/>')
     # CR 舵机不进执行器（CORE：舵机不进物理）；Java 侧只记功率。
-    out.append(f'    <velocity name="m_{key}_intake" joint="intake_{key}0" kv="4" '
-               f'ctrlrange="{-intake_vel:.1f} {intake_vel:.1f}" forcerange="-0.8 0.8"/>')
+    out.append(f'    <velocity name="m_{key}_intake" joint="intake_{key}0" kv="8" '
+               f'ctrlrange="{-intake_vel:.1f} {intake_vel:.1f}" forcerange="-4.0 4.0"/>')
     out.append(f'    <velocity name="m_{key}_launch0" joint="launch_{key}0" '
                f'kv="2" ctrlrange="0 {launch_vel:.1f}" '
                f'forcerange="{-MOTOR_LAUNCH_STALL:.3f} {MOTOR_LAUNCH_STALL:.3f}"/>')
     if not simple:
         out.append(f'    <velocity name="m_{key}_intake2" joint="intake_{key}1" kv="4" '
-                   f'ctrlrange="{-intake_vel:.1f} {intake_vel:.1f}" forcerange="-0.8 0.8"/>')
+                   f'ctrlrange="{-intake_vel:.1f} {intake_vel:.1f}" forcerange="-1.5 1.5"/>')
         out.append(f'    <velocity name="m_{key}_launch1" joint="launch_{key}1" '
                    f'kv="2" ctrlrange="0 {launch_vel:.1f}" '
                    f'forcerange="{-MOTOR_LAUNCH_STALL:.3f} {MOTOR_LAUNCH_STALL:.3f}"/>')
+    mill_vel = MOTOR_WINDMILL_RPM * 2 * math.pi / 60.0
+    out.append(
+        f'    <velocity name="m_{key}_windmill" joint="windmill_{key}_j" '
+        f'kv="3" ctrlrange="{-mill_vel:.1f} {mill_vel:.1f}" forcerange="-2.0 2.0"/>')
     return "\n".join(out)
 
 
@@ -547,24 +667,23 @@ def build_simple_robot(key: str, name: str, x: float, y: float,
         out.append(f'      <geom name="{name}_tag2" type="box" pos="0.045 0 0.122" '
                    f'size="0.016 0.016 0.008" mass="0" rgba="1 1 1 1" {vis0}/>')
 
-    # ---- intake：可碰球 ----
-    ix, iy, iz = 0.185, -0.009, 0.088
+    # ---- intake：真碰撞搓球（CAD z=0 在地砖；本 body 原点在轮心）----
+    z_off = hopper_z_off(False)
+    ix, iy, iz = 0.185, -0.009, 0.088 + z_off
     out.append(f'      <body name="intake_{key}0_b" pos="{f(ix)} {f(iy)} {f(iz)}">')
     out.append(f'        <joint name="intake_{key}0" type="hinge" axis="0 1 0" '
-               'damping="0.002"/>')
+               'damping="0.03" armature="0.004"/>')
     out.append('        <inertial pos="0 0 0" mass="0.08" diaginertia="1e-4 2e-4 1e-4"/>')
-    # intake 不与球做物理碰撞（拾取是运动学），避免扫球时把底盘顶歪
     out.append(f'        <geom name="intake_{key}0_g" type="cylinder" '
-               f'size="{f(INTAKE_R)} {f(INTAKE_W * 0.5)}" euler="1.5707963 0 0" '
-               'friction="1.5" rgba="0.15 0.15 0.15 1" '
-               'contype="0" conaffinity="0"/>')
+               f'size="{f(INTAKE_R + 0.010)} {f(INTAKE_W * 0.5)}" euler="1.5707963 0 0" '
+               f'rgba="0.15 0.15 0.15 1" {ball_mech_attr("2.0 0.10 0.001")}/>')
     for kseg, sy in enumerate((-0.06, -0.02, 0.02, 0.06)):
         out.append(f'        <geom name="intake_{key}_g{kseg}" type="cylinder" '
                    f'pos="0 {f(sy)} 0" size="{f(INTAKE_R + 0.002)} 0.012" '
                    f'euler="1.5707963 0 0" rgba="0.95 0.55 0.12 1" {vis0}/>')
     out.append('      </body>')
 
-    lx, ly, lz = -0.040, -0.005, 0.172
+    lx, ly, lz = -0.040, -0.005, 0.172 + z_off
     out.append(f'      <body name="launcher_{key}" pos="{f(lx)} {f(ly)} {f(lz)}">')
     out.append('        <inertial pos="0 0 0" mass="0.25" diaginertia="2e-3 3e-3 2e-3"/>')
     out.append(f'        <body name="launch_{key}0_b" pos="0 0 0">')
@@ -574,13 +693,12 @@ def build_simple_robot(key: str, name: str, x: float, y: float,
                'diaginertia="2e-4 1e-4 2e-4"/>')
     out.append(f'          <geom name="launch_{key}0_g" type="cylinder" '
                f'size="{f(FLYWHEEL_R)} {f(FLYWHEEL_W * 0.5)}" '
-               'euler="1.5707963 0 0" friction="1.8" '
-               'rgba="0.85 0.2 0.15 1" contype="8" conaffinity="4"/>')
+               'euler="1.5707963 0 0" '
+               f'rgba="0.85 0.2 0.15 1" {ball_mech_attr("1.8 0.08 0.001")}/>')
     out.append('        </body>')
-    out.append(f'        <geom name="{name}_windmill" type="box" '
-               f'pos="{f(0.04)} 0 {f(-0.02)}" size="0.018 0.004 0.018" '
-               f'mass="0" rgba="0.9 0.9 0.2 1" {vis0}/>')
     out.append('      </body>')
+    append_ball_path(out, f, key, (ix, iy, iz - z_off), (lx, ly, lz - z_off),
+                     z_off=z_off)
 
     out.append(f'      <body name="servo_{key}_hood" pos="{f(0.026)} 0 {f(0.20)}">')
     out.append(f'        <geom type="box" size="0.02 0.04 0.003" mass="0" '

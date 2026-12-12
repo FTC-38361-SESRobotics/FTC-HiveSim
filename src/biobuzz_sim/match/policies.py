@@ -199,6 +199,8 @@ class ScriptedPolicy:
                     if payload in ("shoot", "shoot2") and (not second or ready):
                         acts[key] = Action("shoot", target=shot_at,
                                            hive=self.alliance, direct=True)
+                    elif payload == "fill":
+                        acts[key] = Action("collect", direct=True)
                     elif key not in acts:
                         acts[key] = Action("idle", direct=True)
             if done and idx < len(steps) - 1:

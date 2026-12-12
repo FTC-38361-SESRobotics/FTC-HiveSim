@@ -111,8 +111,9 @@ def test_four_robots_built(runner):
         assert len(rob.actuators) == 4          # 四个驱动轮
         assert rob.cfg.control_limit == 4       # 每车最多 4 个元素
         p = w.data.xpos[rob.body]
-        assert w.occ.free(float(p[0]), float(p[1]))
-        assert abs(float(p[2]) - 0.153) < 0.03  # 正常贴地
+        # G304 贴墙：膨胀围墙会把合法出生点标成 blocked
+        assert abs(float(p[0])) < 1.76 and abs(float(p[1])) < 1.76
+        assert 0.02 < float(p[2]) < 0.22  # 贴地（简单底盘原点在轮心 ≈0.03）
 
 
 def test_preloads_carried_and_capped(runner):
@@ -122,7 +123,7 @@ def test_preloads_carried_and_capped(runner):
         assert len(rob.carried) == 4
         for bid in rob.carried:
             assert w.elements[bid]["carried"]
-            assert w.model.geom_contype[w._ball_geoms[bid][0]] == 0
+            assert w.model.geom_contype[w._ball_geoms[bid][0]] == 4
 
 
 def test_ball_inside_cell_excluded_from_observation(runner):
@@ -162,12 +163,14 @@ def test_shot_trajectory_aims_at_mouth():
 
         bid = rob.carried[0]
         ex.shot_gate["red"] = 0.0
+        v0 = w.data.qvel[w._qvel_adr(bid):w._qvel_adr(bid) + 3].copy()
         assert ex._maybe_fire()
-        best = 1e9
-        for _ in range(160):
-            w.step(1 / 240)
-            best = min(best, float(np.linalg.norm(w.data.xpos[bid] - mouth)))
-        assert best < 0.25, f"弹道离格口最近 {best:.3f} m"
+        assert rob.launch_vel > 1.0
+        # 不再灌 qvel；球保持碰撞
+        assert np.allclose(w.data.qvel[w._qvel_adr(bid):w._qvel_adr(bid) + 3],
+                           v0, atol=1e-6)
+        g = w._ball_geoms[bid][0]
+        assert int(w.model.geom_contype[g]) == 4
     finally:
         r.close()
 

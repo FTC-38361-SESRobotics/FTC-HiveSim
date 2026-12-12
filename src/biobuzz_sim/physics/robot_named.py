@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Iterable, Optional, Set
 
 from biobuzz_sim.physics.robot_mass import named_mass_split
+from biobuzz_sim.physics.robot_model import FLYWHEEL_R, ball_mech_attr
 
 _DIR = (Path(__file__).resolve().parents[1]
         / "assets" / "robots" / "gobilda_starterbot_mecanum" / "meshes" / "named")
@@ -88,8 +89,98 @@ def asset_xml(visual_lod: str = "full") -> str:
         if path.is_file():
             lines.append(
                 f'    <mesh name="nm_grip{i}" inertia="legacy" file="{path.as_posix()}"/>')
+    chute = _DIR / "chute"
+    if chute.is_dir():
+        for p in sorted(chute.glob("ch307_*.obj")):
+            lines.append(
+                f'    <mesh name="nm_{p.stem}" inertia="legacy" file="{p.resolve().as_posix()}"/>')
     lines.append("  </asset>")
     return "\n".join(lines) if len(lines) > 2 else ""
+
+
+# 这些凸包和飞轮圆柱叠在一起，球会被静网格和转轮从侧面挤出去。
+_FLYWHEEL_OVERLAP = frozenset({
+    "col_379.obj", "col_381.obj", "col_384.obj", "col_385.obj",
+})
+
+
+def _mesh_extents(path) -> tuple:
+    import numpy as np
+    vs = []
+    with path.open(encoding="utf-8", errors="ignore") as fh:
+        for line in fh:
+            if line.startswith("v "):
+                a = line.split()
+                vs.append((float(a[1]), float(a[2]), float(a[3])))
+    v = np.asarray(vs, dtype=float)
+    return v.min(0), v.max(0)
+
+
+def _hood_box_xml(fmt, col_attr: str, key: str) -> str:
+    """CAD 罩板 col_303：薄板，法向让开球半径，避免球生在板里。"""
+    import numpy as np
+    path = _DIR / "col_303.obj"
+    vs = []
+    with path.open(encoding="utf-8", errors="ignore") as fh:
+        for line in fh:
+            if line.startswith("v "):
+                a = line.split()
+                vs.append((float(a[1]), float(a[2]), float(a[3])))
+    v = np.asarray(vs, dtype=float)
+    c = v.mean(axis=0)
+    cov = np.cov((v - c).T)
+    _w, vec = np.linalg.eigh(cov)
+    order = np.argsort(_w)
+    axes = vec[:, order]
+    if float(np.dot(np.cross(axes[:, 1], axes[:, 2]), axes[:, 0])) < 0.0:
+        axes[:, 2] *= -1.0
+    # 飞轮在板的 +法向一侧；板沿 -法向退 2 cm，球才进得了轮和板之间的缝
+    fly = np.array([-0.052, -0.007, 0.172])
+    nrm = axes[:, 0]
+    if float(np.dot(fly - c, nrm)) < 0.0:
+        nrm = -nrm
+        axes[:, 0] = nrm
+        axes[:, 1] *= -1.0
+    c = c - nrm * 0.008
+    local = (v - v.mean(axis=0)) @ axes
+    half = np.max(np.abs(local), axis=0)
+    half[0] = 0.004
+    R = axes
+    tr = float(np.trace(R))
+    if tr > 0.0:
+        s = math.sqrt(tr + 1.0) * 2.0
+        qw = 0.25 * s
+        qx = (R[2, 1] - R[1, 2]) / s
+        qy = (R[0, 2] - R[2, 0]) / s
+        qz = (R[1, 0] - R[0, 1]) / s
+    else:
+        i = int(np.argmax(np.diag(R)))
+        if i == 0:
+            s = math.sqrt(1.0 + R[0, 0] - R[1, 1] - R[2, 2]) * 2.0
+            qw = (R[2, 1] - R[1, 2]) / s
+            qx = 0.25 * s
+            qy = (R[0, 1] + R[1, 0]) / s
+            qz = (R[0, 2] + R[2, 0]) / s
+        elif i == 1:
+            s = math.sqrt(1.0 + R[1, 1] - R[0, 0] - R[2, 2]) * 2.0
+            qw = (R[0, 2] - R[2, 0]) / s
+            qx = (R[0, 1] + R[1, 0]) / s
+            qy = 0.25 * s
+            qz = (R[1, 2] + R[2, 1]) / s
+        else:
+            s = math.sqrt(1.0 + R[2, 2] - R[0, 0] - R[1, 1]) * 2.0
+            qw = (R[1, 0] - R[0, 1]) / s
+            qx = (R[0, 2] + R[2, 0]) / s
+            qy = (R[1, 2] + R[2, 1]) / s
+            qz = 0.25 * s
+    f = fmt
+    return (
+        f'      <body pos="{f(float(c[0]))} {f(float(c[1]))} {f(float(c[2]))}" '
+        f'quat="{f(qw)} {f(qx)} {f(qy)} {f(qz)}">'
+        f'<geom name="hood_{key}" type="box" '
+        f'size="{f(float(half[0]))} {f(float(half[1]))} {f(float(half[2]))}" '
+        f'rgba="0 0 0 0" {col_attr}/></body>'
+    )
 
 
 def _roller_pose(i: int, n: int, slant: float):
@@ -147,7 +238,27 @@ def body_xml(key: str, name: str, x: float, y: float,
         }.get(v.get("class"), "0.7 0.7 0.72 1")
         lines.append(
             f'      <geom type="mesh" mesh="nm_{v["file"]}" rgba="{rgba}" {vis}/>')
+    # col_307 是中空壳，整块凸包会把空腔填死。用分解后的凸块，空腔还在。
+    # col_303 罩板几乎是一张 4 mm 的斜板，凸包却厚到把 71 mm 的球嵌进去。
+    # 碰撞用同一张板，沿法向让开一个球半径，球才能贴着板滑出去而不是被弹出。
     for c in man.get("collisions") or []:
+        if c["file"] == "col_307.obj":
+            chute = _DIR / "chute"
+            for p in sorted(chute.glob("ch307_*.obj")):
+                mn, mx = _mesh_extents(p)
+                # 横跨弹道全宽的凸块会把球从两侧挤出去，不参与球碰撞
+                if float(mx[1] - mn[1]) > 0.05 and float(mn[1]) < 0.02 and float(mx[1]) > -0.02:
+                    continue
+                lines.append(
+                    f'      <geom type="mesh" mesh="nm_{p.stem}" rgba="0 0 0 0" {struct_col}/>')
+            continue
+        if c["file"] == "col_303.obj" or c["file"] in _FLYWHEEL_OVERLAP:
+            # 罩板斜面向下，球一贴上就被压离中线。飞轮重合壳体同理。
+            # 视觉网格还在；碰撞留给旋转飞轮，球沿 +X 出膛。
+            lines.append(
+                f'      <geom type="mesh" mesh="nm_{c["file"]}" rgba="0 0 0 0" '
+                'contype="0" conaffinity="0" group="3" mass="0"/>')
+            continue
         lines.append(
             f'      <geom type="mesh" mesh="nm_{c["file"]}" rgba="0 0 0 0" {struct_col}/>')
     # 外包络 ≈0.452；底边抬高，不铲地
@@ -216,12 +327,13 @@ def body_xml(key: str, name: str, x: float, y: float,
         lines.append(
             f'        <inertial pos="0 0 0" mass="{f(ii_m)}" '
             f'diaginertia="{f(ii_m*0.0015)} {f(ii_m*0.0006)} {f(ii_m*0.0015)}"/>')
-        # 网格两侧轮心不共线，转起来轮廓会左右晃。改成绕轴的圆柱，再用四条对称色条显示转动。
+        # 圆柱碰撞搓球；色条只是视觉。
         half_y = 0.0507 if intake.get("side") == "R" else 0.0367
+        rubber = ball_mech_attr("2.0 0.10 0.001")
         lines.append(
             f'        <geom name="intake_{key}{ii}_g" type="cylinder" '
             f'size="{f(0.024)} {f(half_y)}" euler="1.5707963 0 0" '
-            f'rgba="0.95 0.45 0.12 1" {vis}/>')
+            f'rgba="0.95 0.45 0.12 1" {rubber}/>')
         for sx, sz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             lines.append(
                 f'        <geom type="box" pos="{f(0.02*sx)} 0 {f(0.02*sz)}" '
@@ -244,7 +356,14 @@ def body_xml(key: str, name: str, x: float, y: float,
         lines.append(
             f'        <geom name="launch_{key}0_g" type="mesh" mesh="nm_{fly["file"]}" '
             f'rgba="0.85 0.2 0.15 1" {vis}/>')
+        # mesh 凸包不规则；碰撞用 Hogback 圆柱
+        rubber = ball_mech_attr("1.8 0.08 0.001")
+        lines.append(
+            f'        <geom name="launch_{key}0_cyl" type="cylinder" '
+            f'size="{f(FLYWHEEL_R)} 0.014" euler="1.5707963 0 0" '
+            f'rgba="0 0 0 0" {rubber}/>')
         lines.append("      </body>")
 
+    # 料道就是 CAD 结构件本身（罩板 col_303 等）。不再另加台阶/风车/假罩。
     lines.append("    </body>")
     return "\n".join(lines)
